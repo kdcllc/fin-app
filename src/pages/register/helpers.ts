@@ -13,7 +13,9 @@ import {
   type LedgerAccount,
   type Payee,
   type RegisterRow,
+  type Transaction,
 } from "../../core";
+import type { SplitDraft } from "./draft";
 import { formatCents } from "../../ui-format";
 
 export function toUiErrorMessage(error: unknown): string {
@@ -154,4 +156,31 @@ export function holdingRowPrice(
     BigInt(Math.abs(quantity)) * 100n,
   );
   return formatScaledNumber(Number(scaled), priceScale, 2);
+}
+
+/**
+ * After an un-reconcile, the split lines of the rebuilt edit: each line keeps what was typed
+ * on the line with the same stored split id, even when an outside change reordered, added or
+ * removed lines. `snapshot` is the transaction the typed lines were built from (same order),
+ * `fresh` the reloaded one and `base` the lines built from it (same order). When the typed lines
+ * were added to or removed from, they no longer line up with the snapshot: the fresh lines win.
+ */
+export function carrySplits(
+  typed: readonly SplitDraft[],
+  snapshot: Transaction,
+  fresh: Transaction | null,
+  base: readonly SplitDraft[],
+): SplitDraft[] {
+  if (fresh === null || typed.length !== snapshot.splits.length) return [...base];
+  if (base.length !== fresh.splits.length) return [...base];
+  const typedById = new Map(snapshot.splits.map((sp, i) => [sp.id, typed[i]] as const));
+  return base.map((line, index) => {
+    const mine = typedById.get(fresh.splits[index].id);
+    if (mine === undefined) return line;
+    return {
+      ...mine,
+      reconcileState: line.reconcileState,
+      accountText: line.reconcileState === "y" ? line.accountText : mine.accountText,
+    };
+  });
 }

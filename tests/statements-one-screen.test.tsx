@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The one-screen statement import: a PDF shows its transactions as soon as it is read, an account
 // turns the same table into the editable import list, and nothing read is silently dropped.
-import React from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -637,11 +636,12 @@ describe("read failures (R9)", () => {
     const user = userEvent.setup();
     const parsed = parsePdfText(DOCS["/fx/footnote.pdf"], {});
     expect(parsed.status).toBe("ok");
+    if (parsed.status !== "ok") throw new Error("expected the fixture to parse");
     await savePdfLayout(t.repos, {
       fingerprint: parsed.fingerprint,
       account_id: savings.id,
       name: "saved",
-      layout: (parsed as { layout: never }).layout,
+      layout: parsed.layout,
       source: "heuristic",
     });
     renderPage(fakePort(), null);
@@ -663,11 +663,12 @@ describe("a late account suggestion (task 04 R12)", () => {
   async function holdSuggestion() {
     const parsed = parsePdfText(DOCS["/fx/footnote.pdf"], {});
     expect(parsed.status).toBe("ok");
+    if (parsed.status !== "ok") throw new Error("expected the fixture to parse");
     await savePdfLayout(t.repos, {
       fingerprint: parsed.fingerprint,
       account_id: savings.id,
       name: "saved",
-      layout: (parsed as { layout: never }).layout,
+      layout: parsed.layout,
       source: "heuristic",
     });
     const gate = deferred<void>();

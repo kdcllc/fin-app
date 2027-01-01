@@ -306,6 +306,13 @@ export interface ModuleImporterReviewProps {
   onStage(stage: ImportStage): void;
   onDone(summary: string): void;
   onOpenPage(id: string): void;
+  /**
+   * True while the host holds the import (a commit is running): the review locks its inputs.
+   * Default false.
+   */
+  busy?: boolean;
+  /** The review tells the host a commit started (true) or ended (false), so the host locks too. */
+  onBusyChange?(busy: boolean): void;
 }
 
 export interface AppModule {

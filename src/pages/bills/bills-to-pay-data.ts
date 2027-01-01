@@ -13,6 +13,22 @@ import {
 } from "../../core";
 
 export const DUE_SOON_DAYS = 14;
+
+/** True when the desktop `invoke` bridge is missing (plain browser or a test without the backend). */
+export function invokeUnavailable(e: unknown): boolean {
+  const message = e instanceof Error ? e.message : String(e);
+  return /__TAURI|reading 'invoke'|invoke is not|not running in tauri|transformCallback/i.test(
+    message,
+  );
+}
+
+/**
+ * The repositories as a page may get them: a module or a test can leave some out. Widening to
+ * `Partial` is type-safe, so no cast is needed and each use checks for the repository first.
+ */
+export function optionalRepos(repos: Repositories): Partial<Repositories> {
+  return repos;
+}
 /** Same amount tolerance the Dashboard starts with ($5.00) when matching a payment. */
 export const RECURRING_TOLERANCE_CENTS = 500;
 
@@ -88,8 +104,8 @@ const byDueDate = (a: ToPayItem, b: ToPayItem) =>
 export async function loadBillsToPay(repos: Repositories, today: string): Promise<BillsToPayData> {
   const [y, m, d] = today.split("-").map(Number);
   const until = formatLocalIsoDate(new Date(y, m - 1, d + DUE_SOON_DAYS));
-  const billsRepo = (repos as { bills?: Repositories["bills"] }).bills;
-  const hasRecurring = Boolean((repos as { recurringBills?: unknown }).recurringBills);
+  const billsRepo = optionalRepos(repos).bills;
+  const hasRecurring = Boolean(optionalRepos(repos).recurringBills);
 
   // Next month's bills due inside the window, so an early payer can record them from the tile.
   const next = new Date(y, m, 1);
@@ -129,6 +145,35 @@ export async function loadBillsToPay(repos: Repositories, today: string): Promis
   overdue.sort(byDueDate);
   soon.sort(byDueDate);
   return { today, overdue, soon };
+}
+
+/**
+ * Unpaid recurring bills (due or overdue) of `year`, one month at a time through the same core
+ * source as the Dashboard's recurring card. Each month uses the Dashboard's own cut-off (a past
+ * month as of its last day, a future month as of its first), so a past month shows what the
+ * Dashboard shows for it. An earlier year returns nothing: no bill there can still be "due".
+ * A month that fails to load is left out.
+ */
+export async function loadRecurringForYear(
+  repos: Repositories,
+  year: number,
+  today: string,
+): Promise<RecurringToPay[]> {
+  if (!optionalRepos(repos).recurringBills) return [];
+  if (year < Number(today.slice(0, 4))) return [];
+  const months = await Promise.all(
+    Array.from({ length: 12 }, (_, i) =>
+      getRecurringDashboardMonth(repos, {
+        year,
+        month: i + 1,
+        toleranceCents: RECURRING_TOLERANCE_CENTS,
+      }).catch(() => null),
+    ),
+  );
+  return months
+    .flatMap((m) => [...(m?.overdue ?? []), ...(m?.due ?? [])])
+    .map(recurringItem)
+    .sort(byDueDate) as RecurringToPay[];
 }
 
 /** The list, loaded again whenever `refreshKey` changes; null until loaded. */

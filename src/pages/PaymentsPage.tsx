@@ -47,7 +47,7 @@ import {
 import { MoveSelectionBar } from "./categories/MoveSelectionBar";
 import { BillMonthPanel } from "./bills/BillMonthPanel";
 import { BillsToPay } from "./bills/BillsToPay";
-import { useBillsToPay } from "./bills/bills-to-pay-data";
+import { optionalRepos, useBillsToPay } from "./bills/bills-to-pay-data";
 import { centsToInputText, todayIso } from "./bills/bill-ui-helpers";
 import type { OpenPage } from "../modules/types";
 import { useCategoryMove } from "./categories/useCategoryMove";
@@ -118,7 +118,7 @@ function toOptionalId(text: string): number | null {
 }
 
 export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageProps) {
-  const hasBills = Boolean((repos as { bills?: Repositories["bills"] }).bills);
+  const hasBills = Boolean(optionalRepos(repos).bills);
   /** The bill opened from "Bills to pay"; its dialog offers Find payment. */
   const [openBill, setOpenBill] = useState<{ bill: DueBill; billId: number } | null>(null);
   const [toPayVersion, setToPayVersion] = useState(0);
@@ -459,7 +459,6 @@ export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageP
       width: "md",
       cell: (payment) => {
         const reconciled = isReconciled(payment);
-        const noteId = `payment-${payment.id}-locked`;
         return (
           <div className="entity-actions-cell">
             <Button size="sm" onClick={() => prepareEdit(payment)}>
@@ -468,18 +467,16 @@ export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageP
             <Button
               size="sm"
               variant="danger"
-              disabled={reconciled}
-              aria-describedby={reconciled ? noteId : undefined}
+              disabledReason={
+                reconciled
+                  ? "Reconciled payments cannot be deleted. Un-reconcile it in the Register first."
+                  : null
+              }
               title={reconciled ? "Reconciled payments cannot be deleted." : undefined}
               onClick={() => setPendingDelete(payment)}
             >
               Delete
             </Button>
-            {reconciled && (
-              <span id={noteId} className="ui-visually-hidden">
-                Reconciled payments cannot be deleted. Un-reconcile it in the Register first.
-              </span>
-            )}
           </div>
         );
       },
@@ -541,7 +538,7 @@ export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageP
           {error}
         </InlineAlert>
       )}
-      {loadFailed && loadState === "idle" && (
+      {loadFailed && loadState === "idle" && windowValid && (
         <div>
           <Button onClick={() => void reloadAll()}>Retry</Button>
         </div>
@@ -593,6 +590,7 @@ export function PaymentsPage({ repos, onOpenPage, params = null }: PaymentsPageP
               aria-label="Payments"
               columns={columns}
               rows={visiblePayments}
+              presorted
               getRowId={(payment) => String(payment.id)}
               {...(readOnly
                 ? {}

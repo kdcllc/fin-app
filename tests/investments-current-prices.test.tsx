@@ -911,3 +911,47 @@ describe("Metal product dialog: year range", () => {
     expect(screen.getByRole("dialog").className).toContain("metals-product-dialog");
   });
 });
+
+describe("Portfolio: holdings without a price (stable-0-58 E27)", () => {
+  it("E27: a zero-quantity row that still says No price is counted in 'holdings without a price'", async () => {
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const sold = await t.repos.commodities.create({
+      kind: "stock",
+      name: "Sold Out Corp",
+      symbol: "SOLD",
+    });
+    const held = await t.repos.commodities.create({
+      kind: "stock",
+      name: "Still Held Corp",
+      symbol: "HELD",
+    });
+    for (const [commodity, sellAll] of [
+      [sold, true],
+      [held, false],
+    ] as const) {
+      const holding = await addHolding(t.repos, b.account.id, commodity.id);
+      await recordBuy(t.repos, {
+        holdingAccountId: holding.id,
+        date: "2026-11-01",
+        quantity: 10 * SH,
+        costCents: 50_000,
+      });
+      if (sellAll) {
+        await recordSell(t.repos, {
+          holdingAccountId: holding.id,
+          date: "2026-11-15",
+          quantity: 10 * SH,
+          proceedsCents: 52_000,
+        });
+      }
+    }
+    renderRo(<PortfolioPage {...pageProps()} />);
+    const table = await screen.findByRole("table", { name: "Holdings in Sample Brokerage" });
+    // Both rows show No price, so the note counts both.
+    await waitFor(() => expect(within(table).getAllByText("No price")).toHaveLength(2));
+    expect(screen.getAllByText("2 holdings without a price").length).toBeGreaterThan(0);
+  });
+});

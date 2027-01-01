@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
@@ -51,7 +51,7 @@ function makeRepos(): Repositories {
 }
 
 const dbStub = {} as Database;
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos: makeRepos() }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos: makeRepos() }));
 let persistedSettings: AppSettings;
 
 vi.mock("../src/book", () => ({
@@ -235,6 +235,7 @@ describe("App Business group detection", () => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
       bookMode: "local",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
     };

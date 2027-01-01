@@ -19,6 +19,8 @@ export interface StatementFile {
   indexedModel: string | null;
   indexedAt: string | null;
   indexError: string | null;
+  /** sha256 the month guess failed for (never re-guessed for that content); null otherwise. */
+  monthGuessFailedHash: string | null;
   createdAt: string;
 }
 
@@ -89,6 +91,21 @@ export interface StatementSearchFilter {
   fromMonth?: string;
   /** Inclusive `YYYY-MM`. */
   toMonth?: string;
+  /** Only chunks embedded under this model key. */
+  model?: string;
+}
+
+/** A stored chunk that could not be read (for example a corrupt embedding). */
+export interface SkippedChunk {
+  chunkId: number;
+  fileId: number;
+  reason: string;
+}
+
+/** Chunks read for a search, plus the ones that were skipped and why. */
+export interface ChunkReadResult {
+  chunks: StatementChunkWithFile[];
+  skipped: SkippedChunk[];
 }
 
 export interface StatementSearchHit {
@@ -121,10 +138,12 @@ export interface StatementLibraryRepo {
   /** By `period_month` (unknown months first), then id. */
   listByAccount(accountId: number): Promise<StatementFile[]>;
   listAll(): Promise<StatementFile[]>;
-  /** Rejects a month that is not `YYYY-MM` with a `StatementLibraryError`. */
+  /** Rejects a month that is not `YYYY-MM` with a `StatementLibraryError`; a missing id throws `StatementFileNotFoundError`. */
   setMonth(id: number, month: string | null): Promise<void>;
-  /** Rejects a non-integer with a `StatementLibraryError`. */
+  /** Rejects a non-integer with a `StatementLibraryError`; a missing id throws `StatementFileNotFoundError`. */
   setEndingBalance(id: number, cents: number | null): Promise<void>;
+  /** Records (or with null clears) the sha256 a month guess failed for; missing id throws. */
+  setMonthGuessFailed(id: number, sha256: string | null): Promise<void>;
   /** Deletes the row and its chunks; never touches files on disk. */
   remove(id: number): Promise<void>;
   /** One atomic write: replaces the chunks, sets the index fields and clears `index_error`. */
@@ -140,6 +159,15 @@ export interface StatementLibraryRepo {
    * included only when no month bound is given.
    */
   chunks(filter: StatementSearchFilter): Promise<StatementChunkWithFile[]>;
+  /**
+   * Like `chunks`, but one unreadable embedding is skipped and reported instead of failing the
+   * read. With `match` only chunks whose text matches a word of `match.query` (FTS5 index, best
+   * first, at most `match.limit`) are read.
+   */
+  readChunks(
+    filter: StatementSearchFilter,
+    match?: { query: string; limit: number },
+  ): Promise<ChunkReadResult>;
   /** Files never indexed or indexed with another model. */
   needingIndex(model: string): Promise<StatementFile[]>;
   /** Points every row at `fromPath` to `toPath`; returns the number of rows changed. */
@@ -150,6 +178,10 @@ export interface StatementLibraryRepo {
    * are skipped.
    */
   backfillFromImports(accountId?: number): Promise<{ added: number; skipped: number }>;
+  /** Archive folder names the account's files were stored under before it was renamed. */
+  listFolderAliases(accountId: number): Promise<string[]>;
+  /** Remembers one more old folder name for the account (idempotent). */
+  addFolderAlias(accountId: number, folder: string): Promise<void>;
   /** sha256 values the user removed from the account's library; sync never re-adds them. */
   listDismissed(accountId: number): Promise<Set<string>>;
   dismiss(accountId: number, sha256: string): Promise<void>;

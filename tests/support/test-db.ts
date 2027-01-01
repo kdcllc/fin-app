@@ -25,7 +25,7 @@ const MIGRATIONS_DIR = import.meta.url
   : resolve(process.cwd(), "src-tauri/migrations");
 const CORE_BASELINE_FILE = join(MIGRATIONS_DIR, "baseline", "core.sql");
 /** `user_version` of a new-style book (the latest legacy migration). */
-const NEW_BOOK_VERSION = 50;
+const NEW_BOOK_VERSION = 51;
 
 /**
  * A module's ordered migration files (`0001_baseline.sql`, `0002_*.sql`, ...) in
@@ -115,7 +115,7 @@ export interface OpenTestDbOptions {
    */
   upToVersion?: number;
   /**
-   * Start a new-style book: `baseline/core.sql` at `user_version` 50 and no
+   * Start a new-style book: `baseline/core.sql` at `user_version` 51 and no
    * module tables, plus the listed modules' baselines (recorded in
    * `module_schema`). Mutually exclusive with `upToVersion`.
    */
@@ -130,6 +130,12 @@ export interface OpenTestDbOptions {
    * (`PRAGMA query_only`) and `applyModuleSchema` rejects with the Rust `ModuleBookReadOnly` text.
    */
   readOnly?: boolean;
+  /**
+   * Legacy path only: after the core migrations, bring every installed module (each
+   * `module_schema` row) up to its latest migration, like the Rust runner's catch-up on open.
+   * Off by default because several suites assert the legacy book stays at module version 1.
+   */
+  catchUpModules?: boolean;
 }
 
 /** Rust `ModuleBookReadOnly` text (db.rs). */
@@ -219,6 +225,17 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
     }
   } else {
     applyMigrations(upTo);
+    // Mirrors the Rust runner's catch-up on open: every installed module is brought up to its
+    // latest migration (a book with the module installed gets later module migrations).
+    const hasModuleTable = raw
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'module_schema'")
+      .get();
+    if (options.catchUpModules && hasModuleTable) {
+      const installed = raw.prepare("SELECT module_id FROM module_schema").all() as {
+        module_id: string;
+      }[];
+      for (const { module_id } of installed) applyModule(module_id);
+    }
   }
 
   let readOnly = false;

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** Several bills for one payee and month in the grid, the month panel and the upload dialog. */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

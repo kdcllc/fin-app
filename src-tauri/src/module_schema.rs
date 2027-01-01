@@ -4,7 +4,7 @@
 //! A new book starts from `migrations/baseline/core.sql` (core tables only);
 //! each module's schema is applied on request ([`apply_module`]) and kept up to
 //! date on every open ([`modules_to_apply_on_open`]). Books upgraded through the
-//! legacy migrations 0001-0050 already hold every module's tables, so migration
+//! legacy migrations 0001-0051 already hold every module's tables, so migration
 //! 0047 records every module as applied.
 
 use rusqlite::Connection;
@@ -48,6 +48,10 @@ const INVESTMENTS: ModuleMigrations = &[
     (
         2,
         include_str!("../migrations/modules/investments/0002_investment_imports.sql"),
+    ),
+    (
+        3,
+        include_str!("../migrations/modules/investments/0003_hsa_2027_catch_up.sql"),
     ),
 ];
 const DATA_BROKERS: ModuleMigrations = &[
@@ -420,7 +424,7 @@ pub(crate) mod tests {
         conn
     }
 
-    /// Every table of a legacy (1-50) book except the module-owned ones, sorted.
+    /// Every table of a legacy (1-51) book except the module-owned ones, sorted.
     /// FTS shadow tables and `module_schema` are core.
     pub(crate) fn core_tables() -> Vec<String> {
         let owned = module_tables();
@@ -516,10 +520,10 @@ pub(crate) mod tests {
         assert!(
             contents(&fresh)
                 .iter()
-                .any(|(t, rows)| t == "contribution_limits" && rows.len() == 38),
+                .any(|(t, rows)| t == "contribution_limits" && rows.len() == 39),
             "the investments seed rows travel with the module baseline"
         );
-        assert_eq!(user_version(&fresh).unwrap(), 50);
+        assert_eq!(user_version(&fresh).unwrap(), 51);
     }
 
     #[test]
@@ -539,7 +543,7 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 50);
+            assert_eq!(user_version(conn).unwrap(), 51);
             let tables = table_names(conn);
             for owned in module_tables() {
                 assert!(!tables.contains(&owned), "{owned} must not exist");
@@ -565,13 +569,13 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 50);
+            assert_eq!(user_version(conn).unwrap(), 51);
             assert_eq!(
                 module_rows(conn),
                 vec![
                     ("business".to_string(), 4),
                     ("data-brokers".to_string(), 3),
-                    ("investments".to_string(), 2)
+                    ("investments".to_string(), 3)
                 ]
             );
             let payees: i64 = conn
@@ -616,7 +620,7 @@ pub(crate) mod tests {
         let state = OpenBookState::new();
         open_book_impl(&state, &book.path_str()).unwrap();
         with_conn(&state, |conn| {
-            assert_eq!(user_version(conn).unwrap(), 50);
+            assert_eq!(user_version(conn).unwrap(), 51);
             assert_eq!(recorded_version(conn, "data-brokers").unwrap(), 3);
             let members: i64 = conn
                 .query_row("SELECT COUNT(*) FROM privacy_members", [], |r| r.get(0))
@@ -668,7 +672,7 @@ pub(crate) mod tests {
         };
         with_conn(&state, |conn| {
             assert_eq!(table_names(conn), expected);
-            assert_eq!(module_rows(conn), vec![("investments".to_string(), 2)]);
+            assert_eq!(module_rows(conn), vec![("investments".to_string(), 3)]);
             assert_clean(conn);
             Ok(())
         })
@@ -761,6 +765,10 @@ pub(crate) mod tests {
         ),
         (
             3,
+            include_str!("../migrations/modules/investments/0003_hsa_2027_catch_up.sql"),
+        ),
+        (
+            4,
             "CREATE TABLE test_investments_v2 (id INTEGER PRIMARY KEY);",
         ),
     ];
@@ -896,7 +904,7 @@ pub(crate) mod tests {
             !has_table(&state, "test_investments_v2"),
             "removed module skipped"
         );
-        assert_eq!(version_of(&state, "investments"), 2);
+        assert_eq!(version_of(&state, "investments"), 3);
 
         let backups = backups_of(&book);
         assert_eq!(
@@ -919,7 +927,7 @@ pub(crate) mod tests {
             has_table(&state, "test_investments_v2"),
             "reinstall catches up"
         );
-        assert_eq!(version_of(&state, "investments"), 3);
+        assert_eq!(version_of(&state, "investments"), 4);
     }
 
     #[test]
@@ -1025,16 +1033,97 @@ pub(crate) mod tests {
         apply_module_schema_impl(&state, "investments").unwrap();
         let status = with_conn(&state, |c| module_status(c, registry())).unwrap();
         let applied: Vec<Option<i64>> = status.iter().map(|m| m.applied).collect();
-        assert_eq!(applied, [None, Some(2), None]);
+        assert_eq!(applied, [None, Some(3), None]);
         assert_eq!(status[0].latest, 4);
         assert_eq!(status[2].latest, 3);
         assert_eq!(
             serde_json::to_value(&status[1]).unwrap(),
-            json!({ "moduleId": "investments", "applied": 2, "latest": 2 })
+            json!({ "moduleId": "investments", "applied": 3, "latest": 3 })
         );
         assert_eq!(
             serde_json::to_value(&status[0]).unwrap(),
             json!({ "moduleId": "business", "applied": null, "latest": 4 })
         );
+    }
+
+    /// Checks the 0003 SQL only (not the runner); the runner test below covers the upgrade path.
+    #[test]
+    fn investments_v3_sql_seeds_2027_hsa_catch_up_and_keeps_a_user_row() {
+        let seeded = |conn: &Connection| -> (i64, i64) {
+            conn.query_row(
+                "SELECT amount_cents, edited FROM contribution_limits
+                 WHERE tax_year = 2027 AND limit_kind = 'hsa_catch_up_55'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        // A v2 book with no 2027 row gets the seed.
+        let conn = legacy_conn();
+        conn.execute_batch(include_str!(
+            "../migrations/modules/investments/0003_hsa_2027_catch_up.sql"
+        ))
+        .unwrap();
+        assert_eq!(seeded(&conn), (100_000, 0));
+
+        // A book where the user already added 2027 keeps it.
+        let conn = legacy_conn();
+        conn.execute(
+            "INSERT INTO contribution_limits (tax_year, limit_kind, amount_cents, edited)
+             VALUES (2027, 'hsa_catch_up_55', 123400, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(include_str!(
+            "../migrations/modules/investments/0003_hsa_2027_catch_up.sql"
+        ))
+        .unwrap();
+        assert_eq!(seeded(&conn), (123_400, 1));
+    }
+
+    /// Through the real runner: a v2 investments book with a user 2027 row reaches v3 and keeps the row.
+    #[test]
+    fn runner_upgrades_investments_v2_to_v3_and_keeps_a_user_2027_row() {
+        let book = TempBook::new("inv-v3-runner");
+        {
+            let state = OpenBookState::new();
+            open_book_impl(&state, &book.path_str()).unwrap();
+            apply_module_schema_impl(&state, "investments").unwrap();
+            assert_eq!(version_of(&state, "investments"), 3);
+            db_execute_impl(
+                &state,
+                "DELETE FROM contribution_limits WHERE tax_year = 2027 AND limit_kind = 'hsa_catch_up_55'",
+                &[],
+            )
+            .unwrap();
+            db_execute_impl(
+                &state,
+                "INSERT INTO contribution_limits (tax_year, limit_kind, amount_cents, edited) VALUES (2027, 'hsa_catch_up_55', 123400, 1)",
+                &[],
+            )
+            .unwrap();
+            db_execute_impl(
+                &state,
+                "UPDATE module_schema SET version = 2 WHERE module_id = 'investments'",
+                &[],
+            )
+            .unwrap();
+            close_book(&state).unwrap();
+        }
+        let state = OpenBookState::new();
+        open_book_impl(&state, &book.path_str()).unwrap();
+        assert_eq!(version_of(&state, "investments"), 3);
+        let row = with_conn(&state, |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT amount_cents, edited FROM contribution_limits
+                     WHERE tax_year = 2027 AND limit_kind = 'hsa_catch_up_55'",
+                    [],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                )
+                .unwrap())
+        })
+        .unwrap();
+        assert_eq!(row, (123_400, 1));
     }
 }

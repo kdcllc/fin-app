@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import React from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ToastRegion } from "../src/components";
 import { ImportPage } from "../src/pages/ImportPage";
 import { DatabaseLockedError } from "../src/core";
+import { clearRememberedSkips } from "../src/pages/import/duplicates";
 import type { Repositories } from "../src/core";
 import type { RawWorkbookPayload } from "../src/xlsx-reader";
 import { openTestDb, type TestDb } from "./support/test-db";
@@ -61,6 +62,7 @@ describe("import review UI", () => {
   beforeEach(async () => {
     t = openTestDb();
     const actualCore = await vi.importActual<typeof import("../src/core")>("../src/core");
+    clearRememberedSkips();
     commitSpy.mockReset();
     commitSpy.mockImplementation(actualCore.commitReviewedImport);
     readWorkbookMock.mockReset();
@@ -667,11 +669,13 @@ describe("import review UI", () => {
 
   function renderImport() {
     return render(
-      <ImportPage
-        repos={t.repos}
-        pickWorkbookPath={pickWorkbookPathMock}
-        readWorkbook={readWorkbookMock}
-      />,
+      <ToastRegion>
+        <ImportPage
+          repos={t.repos}
+          pickWorkbookPath={pickWorkbookPathMock}
+          readWorkbook={readWorkbookMock}
+        />
+      </ToastRegion>,
     );
   }
 
@@ -1375,9 +1379,9 @@ describe("import review UI", () => {
       const timers = vi.spyOn(globalThis, "setTimeout");
       const { user, view } = await load([["Quib Ltd", "01/12 $7.31"]]);
       const message = await commit(user);
-      expect(message.closest(".ui-toast--success")).toBeTruthy();
+      expect(message.closest(".ui-toast-region .ui-toast--success")).toBeTruthy();
       const archived = await screen.findByText(/^Archived to/);
-      expect(archived.closest(".ui-toast--success")).toBeTruthy();
+      expect(archived.closest(".ui-toast-region .ui-toast--success")).toBeTruthy();
       expect(timers.mock.calls.filter(([, ms]) => ms === 10000).length).toBeGreaterThanOrEqual(2);
       timers.mockRestore();
       view.unmount();
@@ -1847,5 +1851,140 @@ describe("import review UI", () => {
       await second.user.tab();
       expect(await rowOf("R2C2").findByText("2 similar row(s)")).toBeTruthy();
     });
+  });
+});
+
+describe("import review UI: skip all, remembered skips, reasons, done (stable-0-58 task 07)", () => {
+  let t: TestDb;
+
+  /** Two possible duplicates (same date and amount as an earlier payment) and one unparsed cell. */
+  function twoDuplicates(hash: string, withUnparsed: boolean): RawWorkbookPayload {
+    const rows = [
+      ["Payee", "Jan", "Feb", "Mar"],
+      ["Power Co", "01/08 $48.58", "02/08 $52.00", ...(withUnparsed ? ["gibberish"] : [])],
+    ];
+    return {
+      fileSha256: hash,
+      sheets: [
+        {
+          name: "2026",
+          rows,
+          nonEmptyCells: rows.flatMap((cells, r) =>
+            cells.map((value, c) => ({ row: r + 1, col: c + 1, value })),
+          ),
+        },
+      ],
+      warnings: [],
+    };
+  }
+
+  beforeEach(async () => {
+    t = openTestDb();
+    const actualCore = await vi.importActual<typeof import("../src/core")>("../src/core");
+    clearRememberedSkips();
+    commitSpy.mockReset();
+    commitSpy.mockImplementation(actualCore.commitReviewedImport);
+    readWorkbookMock.mockReset();
+    pickWorkbookPathMock.mockClear();
+    const payee = await t.repos.payees.insert({ name: "Power Co" });
+    const account = await t.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const category = await t.repos.categories.insert({ name: "utilities" });
+    for (const [date, amount_cents, source_col] of [
+      ["2026-01-08", 4858, 9],
+      ["2026-02-08", 5200, 10],
+    ] as const) {
+      await t.repos.payments.insert({
+        payee_id: payee.id,
+        account_id: account.id,
+        category_id: category.id,
+        date,
+        amount_cents,
+        source: "xlsx",
+        source_sheet: "2026",
+        source_row: 2,
+        source_col,
+        occurrence_index: 1,
+      });
+    }
+  });
+  afterEach(() => {
+    cleanup();
+    t.close();
+  });
+
+  async function openReview(payload: RawWorkbookPayload) {
+    readWorkbookMock.mockResolvedValue(payload);
+    const user = userEvent.setup();
+    render(
+      <ImportPage
+        repos={t.repos}
+        pickWorkbookPath={pickWorkbookPathMock}
+        readWorkbook={readWorkbookMock}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Choose workbook" }));
+    await screen.findByText("2 potential duplicate row(s) require keep/skip decisions.");
+    return user;
+  }
+
+  const decisions = () =>
+    screen
+      .getAllByRole("combobox", { name: /^Duplicate decision/ })
+      .map((s) => (s as HTMLSelectElement).value);
+  const commitButton = () => screen.getByRole("button", { name: /^Commit import|Committing/ });
+
+  it("IMP-B39: Skip all possible duplicates skips every undecided duplicate at once", async () => {
+    const user = await openReview(twoDuplicates("hash-skip-all", false));
+    expect(decisions()).toEqual(["", ""]);
+    await user.click(screen.getByRole("button", { name: "Skip all possible duplicates" }));
+    expect(decisions()).toEqual(["skip", "skip"]);
+    expect(screen.queryByRole("button", { name: "Skip all possible duplicates" })).toBeNull();
+    await waitFor(() => expect((commitButton() as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("IMP-B39: a decision the user made stays when Skip all runs, and skips are remembered on a second read of the same file", async () => {
+    const user = await openReview(twoDuplicates("hash-remember", false));
+    const [first] = screen.getAllByRole("combobox", { name: /^Duplicate decision/ });
+    await user.selectOptions(first, "keep");
+    await user.click(screen.getByRole("button", { name: "Skip all possible duplicates" }));
+    expect(decisions()).toEqual(["keep", "skip"]);
+
+    // The same file is read again (Choose workbook): the skip comes back, the kept row asks again.
+    await user.click(screen.getByRole("button", { name: "Choose workbook" }));
+    await waitFor(() => expect(readWorkbookMock).toHaveBeenCalledTimes(2));
+    await screen.findByLabelText(/^Payee for 2026!R2C3/);
+    await waitFor(() => expect(decisions()).toEqual(["", "skip"]));
+  });
+
+  it("IMP-B40: each commit reason is its own line and the action bar is the sticky one", async () => {
+    await openReview(twoDuplicates("hash-reasons", true));
+    const id = commitButton().getAttribute("aria-describedby") as string;
+    const reason = document.getElementById(id) as HTMLElement;
+    const lines = [...reason.querySelectorAll(".import-reason__line")].map((l) => l.textContent);
+    expect(lines).toEqual([
+      "1 unparsed cell(s) must be fixed or skipped before commit.",
+      "2 potential duplicate row(s) require keep/skip decisions.",
+    ]);
+    expect(commitButton().parentElement?.classList.contains("import-actions--bar")).toBe(true);
+    expect(reason.parentElement).toBe(commitButton().parentElement);
+  });
+
+  it("IMP-B40: a row that will be skipped shows no category choice to make", async () => {
+    const user = await openReview(twoDuplicates("hash-skipped-rows", false));
+    await user.click(screen.getByRole("button", { name: "Skip all possible duplicates" }));
+    expect(screen.queryByText(/Choose one/)).toBeNull();
+  });
+
+  it("IMP-B48: Commit import stays off once the import is done, and says why", async () => {
+    const user = await openReview(twoDuplicates("hash-done", false));
+    await user.click(screen.getByRole("button", { name: "Skip all possible duplicates" }));
+    await waitFor(() => expect((commitButton() as HTMLButtonElement).disabled).toBe(false));
+    await user.click(commitButton());
+    await screen.findByText(/^Imported 0 rows/);
+    await waitFor(() => expect((commitButton() as HTMLButtonElement).disabled).toBe(true));
+    expect(
+      screen.getByText("This import is done. Choose another workbook to import again."),
+    ).toBeTruthy();
+    expect(commitSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,14 +6,12 @@
 import { ValidationError } from "../errors";
 import type { Repositories } from "../index";
 import {
-  activeCatalog,
   checkRefreshedBroker,
   HOST_RE,
   hostAllowed,
   loadActiveCatalog,
   mailDomainFor,
   plainEmailHost,
-  unregisteredIds,
   validateCatalog,
 } from "./data-broker-catalog";
 import { isSlug, parseBroker, type Broker } from "./data-broker-types";
@@ -278,157 +276,194 @@ export function planCatalogRefresh(
 
     const hosts = domainsOf(row.website);
     for (const h of hosts) presentDomains.add(h);
-    const domain: string | null = hosts.find((h) => byDomain.has(h)) ?? hosts[0] ?? null;
+    // Every current broker the site's hosts name is updated; with none, the first host is new.
+    const targets: string[] = [];
+    const seen = new Set<string>();
+    for (const h of hosts) {
+      const m = byDomain.get(h);
+      if (m === undefined || seen.has(m.id)) continue;
+      seen.add(m.id);
+      targets.push(h);
+    }
+    const domainFirst: string | null = targets[0] ?? hosts[0] ?? null;
     if (row.same_as !== undefined && row.same_as !== null && row.same_as !== "") {
       out("merged", null, `same_as ${clean(row.same_as, 100) || "?"}`);
       continue;
     }
-    if (domain === null) {
+    if (domainFirst === null) {
       skip("bad_domain");
       continue;
     }
 
-    const match = byDomain.get(domain);
-    // Contact rules are judged against the broker's own domain (an alias row maps onto it).
-    const own = match?.domain ?? domain;
-    const notes: string[] = [];
-    let email: string | null = null;
-    if (row.email !== undefined && row.email !== null && row.email !== "") {
-      const e = typeof row.email === "string" ? row.email.trim().toLowerCase() : "";
-      if (plainEmailHost(e) !== null) email = e;
-      else notes.push("email_invalid");
-    }
-    let optOut: string | null = null;
-    if (typeof row.rights_url === "string" && row.rights_url.trim() !== "") {
-      const u = row.rights_url.trim();
-      if (hostAllowed(u, own)) optOut = u;
-      else notes.push("rights_url_ignored");
-    }
-    if (email === null && optOut === null) {
-      skip(["no_channel", ...notes].join(","));
-      continue;
-    }
-    // An empty, unreadable or rejected upstream channel never erases the one the catalog has.
-    if (match !== undefined) {
-      if (email === null) email = match.privacy_email;
-      if (optOut === null) optOut = match.opt_out_url;
-    }
-    const mail_domain = mailDomainFor(email, own);
-    const contact = { privacy_email: email, mail_domain, opt_out_url: optOut };
-    const after: CatalogContact = contact;
-    const noteText = notes.length > 0 ? notes.join(",") : null;
-
-    if (acceptedDomains.has(domain) || (match !== undefined && matchedIds.has(match.id))) {
-      skip("duplicate_domain");
-      continue;
-    }
-    const mailboxTaken = (ownId: string | null): boolean => {
-      if (email === null) return false;
-      const owner = mailOwner.get(email);
-      return owner !== undefined && owner !== ownId;
+    const domains = targets.length > 0 ? targets : [domainFirst];
+    // A row naming several brokers: the upstream mailbox goes to the one whose own domain owns it
+    // (else the first); the others keep their stored mailbox. One outcome is kept for the row.
+    const rowEmail =
+      typeof row.email === "string" ? plainEmailHost(row.email.trim().toLowerCase()) : null;
+    const ownsMail = (d: string): boolean => {
+      const own = byDomain.get(d)?.domain ?? d;
+      return rowEmail !== null && (rowEmail === own || rowEmail.endsWith(`.${own}`));
     };
+    const mailTarget =
+      domains.length > 1 ? (domains.find(ownsMail) ?? domains[0]) : (domains[0] ?? null);
+    const rowStart = outcomes.length;
+    for (const domain of domains) {
+      const match = byDomain.get(domain);
+      // Contact rules are judged against the broker's own domain (an alias row maps onto it).
+      const own = match?.domain ?? domain;
+      const notes: string[] = [];
+      let email: string | null = null;
+      if (
+        domain === mailTarget &&
+        row.email !== undefined &&
+        row.email !== null &&
+        row.email !== ""
+      ) {
+        const e = typeof row.email === "string" ? row.email.trim().toLowerCase() : "";
+        // A blank (whitespace-only) address is no address, like an empty one.
+        if (e === "") email = null;
+        else if (plainEmailHost(e) !== null) email = e;
+        else notes.push("email_invalid");
+      }
+      let optOut: string | null = null;
+      if (typeof row.rights_url === "string" && row.rights_url.trim() !== "") {
+        const u = row.rights_url.trim();
+        if (hostAllowed(u, own)) optOut = u;
+        else notes.push("rights_url_ignored");
+      }
+      // An empty, unreadable or rejected upstream channel never erases the one the catalog has.
+      if (match !== undefined) {
+        if (email === null) email = match.privacy_email;
+        if (optOut === null) optOut = match.opt_out_url;
+      }
+      if (email === null && optOut === null) {
+        skip(["no_channel", ...notes].join(","));
+        continue;
+      }
+      const mail_domain = mailDomainFor(email, own);
+      const contact = { privacy_email: email, mail_domain, opt_out_url: optOut };
+      const after: CatalogContact = contact;
+      const noteText = notes.length > 0 ? notes.join(",") : null;
 
-    if (match === undefined) {
-      const id = domain.replace(/\./g, "-");
-      if (id.length > 63) {
-        skip("id_too_long");
-        continue;
-      }
-      if (working.has(id) || !isSlug(id)) {
-        skip(working.has(id) ? "id_collision" : "invalid_broker");
-        continue;
-      }
-      if (tokenOwner.has(domain)) {
+      if (acceptedDomains.has(domain) || (match !== undefined && matchedIds.has(match.id))) {
         skip("duplicate_domain");
         continue;
       }
-      if (mailboxTaken(null)) {
+      const mailboxTaken = (ownId: string | null): boolean => {
+        if (email === null) return false;
+        const owner = mailOwner.get(email);
+        return owner !== undefined && owner !== ownId;
+      };
+
+      if (match === undefined) {
+        const id = domain.replace(/\./g, "-");
+        if (id.length > 63) {
+          skip("id_too_long");
+          continue;
+        }
+        if (working.has(id) || !isSlug(id)) {
+          skip(working.has(id) ? "id_collision" : "invalid_broker");
+          continue;
+        }
+        if (tokenOwner.has(domain)) {
+          skip("duplicate_domain");
+          continue;
+        }
+        if (mailboxTaken(null)) {
+          skip("duplicate_mailbox");
+          continue;
+        }
+        let broker: Broker;
+        try {
+          broker = parseBroker({
+            id,
+            name,
+            domain,
+            kind: "registered_broker",
+            ...contact,
+            hurdles: [],
+            tier: "other",
+            default_off: true,
+            aliases: [],
+          });
+          checkRefreshedBroker(broker);
+        } catch {
+          skip("invalid_broker");
+          continue;
+        }
+        working.set(id, broker);
+        index(broker);
+        acceptedDomains.add(domain);
+        changes.push({
+          state,
+          kind: "added",
+          mailbox_off_domain: mail_domain !== null,
+          broker_id: id,
+          name,
+          before: null,
+          after,
+          broker,
+          default_selected: true,
+        });
+        out("added", id, noteText);
+        continue;
+      }
+
+      // Matched an existing broker (by domain or alias).
+      matchedIds.add(match.id);
+      acceptedDomains.add(domain);
+      if (match.kind === "people_search") {
+        if (!unregistered.has(match.id)) {
+          out("unchanged", match.id, null);
+          continue;
+        }
+      }
+      const reactivating = unregistered.has(match.id);
+      const proposed = { ...match, ...contact };
+      if (!reactivating && sameContact(match, proposed)) {
+        unchangedRegistered += 1;
+        out("unchanged", match.id, noteText);
+        continue;
+      }
+      if (mailboxTaken(match.id)) {
+        matchedIds.delete(match.id);
+        acceptedDomains.delete(domain);
         skip("duplicate_mailbox");
         continue;
       }
       let broker: Broker;
       try {
-        broker = parseBroker({
-          id,
-          name,
-          domain,
-          kind: "registered_broker",
-          ...contact,
-          hurdles: [],
-          tier: "other",
-          default_off: true,
-          aliases: [],
-        });
+        broker = parseBroker(proposed);
         checkRefreshedBroker(broker);
       } catch {
+        matchedIds.delete(match.id);
+        acceptedDomains.delete(domain);
         skip("invalid_broker");
         continue;
       }
-      working.set(id, broker);
+      unindex(match);
+      working.set(broker.id, broker);
       index(broker);
-      acceptedDomains.add(domain);
       changes.push({
         state,
-        kind: "added",
+        kind: reactivating ? "reactivated" : "changed",
         mailbox_off_domain: mail_domain !== null,
-        broker_id: id,
-        name,
-        before: null,
+        broker_id: match.id,
+        name: match.name,
+        before: contactOf(match),
         after,
         broker,
-        default_selected: true,
+        default_selected: reactivating,
       });
-      out("added", id, noteText);
-      continue;
+      out(reactivating ? "reactivated" : "changed", match.id, noteText);
     }
-
-    // Matched an existing broker (by domain or alias).
-    matchedIds.add(match.id);
-    acceptedDomains.add(domain);
-    if (match.kind === "people_search") {
-      if (!unregistered.has(match.id)) {
-        out("unchanged", match.id, null);
-        continue;
-      }
+    // One outcome per registry row: the first target that changed the catalog, else the first.
+    if (outcomes.length - rowStart > 1) {
+      const mine = outcomes.splice(rowStart);
+      const applied = (o: UpstreamOutcome): boolean =>
+        o.outcome === "added" || o.outcome === "changed" || o.outcome === "reactivated";
+      outcomes.push(mine.find(applied) ?? mine[0]);
     }
-    const reactivating = unregistered.has(match.id);
-    const proposed = { ...match, ...contact };
-    if (!reactivating && sameContact(match, proposed)) {
-      unchangedRegistered += 1;
-      out("unchanged", match.id, noteText);
-      continue;
-    }
-    if (mailboxTaken(match.id)) {
-      matchedIds.delete(match.id);
-      acceptedDomains.delete(domain);
-      skip("duplicate_mailbox");
-      continue;
-    }
-    let broker: Broker;
-    try {
-      broker = parseBroker(proposed);
-      checkRefreshedBroker(broker);
-    } catch {
-      matchedIds.delete(match.id);
-      acceptedDomains.delete(domain);
-      skip("invalid_broker");
-      continue;
-    }
-    unindex(match);
-    working.set(broker.id, broker);
-    index(broker);
-    changes.push({
-      state,
-      kind: reactivating ? "reactivated" : "changed",
-      mailbox_off_domain: mail_domain !== null,
-      broker_id: match.id,
-      name: match.name,
-      before: contactOf(match),
-      after,
-      broker,
-      default_selected: reactivating,
-    });
-    out(reactivating ? "reactivated" : "changed", match.id, noteText);
   }
 
   // Registered brokers no registry row mentions any more.
@@ -611,9 +646,9 @@ export async function applyCatalogRefreshDetailed(
   const skipped: CatalogApplySkip[] = [];
   const applied = { added: 0, removed: 0, changed: 0, reactivated: 0 };
 
-  // Running merged state: who holds each domain/alias and mailbox.
+  // Running merged state, and the clashes the review dialog shows (one shared check).
   const merged = new Map<string, Broker>(current.map((b) => [b.id, b]));
-  const { index, unindex, clashOf } = mergeIndex(current);
+  const clashes = catalogClashes(current, plan.changes, selectedBrokerIds);
 
   const selected = selectedInApplyOrder(plan.changes, selectedBrokerIds);
   for (const c of selected) {
@@ -651,15 +686,12 @@ export async function applyCatalogRefreshDetailed(
       skip("id_collision");
       continue;
     }
-    if (existing !== undefined) unindex(existing);
-    const found = clashOf(broker);
-    if (found !== null) {
-      if (existing !== undefined) index(existing);
-      skip(found.reason);
+    const clash = clashes.get(c.broker_id);
+    if (clash !== undefined) {
+      skip(clash.reason);
       continue;
     }
     merged.set(broker.id, broker);
-    index(broker);
     rows.push({ ...broker, status: "active", updated_at: stamp });
     applied[c.kind] += 1;
   }
@@ -714,7 +746,14 @@ export async function refreshCatalog(
   fetchBody: () => Promise<string>,
   now: Date,
 ): Promise<CatalogRefreshPlan> {
-  await loadActiveCatalog(repos);
+  const current = await loadActiveCatalog(repos);
+  // The unregistered set comes from the same load, so a book switch mid-fetch cannot mix lists.
+  const off = new Set(
+    (await repos.privacyCatalog.list())
+      .filter((r) => r.status === "unregistered")
+      .map((r) => r.id)
+      .filter((id) => current.some((b) => b.id === id && b.kind !== "people_search")),
+  );
   const body = await fetchBody();
-  return planCatalogRefresh(body, activeCatalog(), unregisteredIds(), now);
+  return planCatalogRefresh(body, current, off, now);
 }

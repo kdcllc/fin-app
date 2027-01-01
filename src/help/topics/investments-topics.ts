@@ -2,6 +2,66 @@ import type { HelpTopic } from "../types";
 
 export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
   {
+    id: "import-investments",
+    title: "Import investments from a brokerage",
+    section: "Books",
+    summary:
+      "Bring in trades and dividends from a brokerage OFX, QFX or CSV file, or from a GnuCash book, after a full review.",
+    keywords: [
+      "investments",
+      "brokerage",
+      "import",
+      "ofx",
+      "qfx",
+      "csv",
+      "trades",
+      "dividends",
+      "duplicate",
+      "keep both",
+      "column mapping",
+      "fees",
+      "gnucash",
+    ],
+    body: [
+      {
+        kind: "text",
+        text: "When Investments is installed, **Import** recognises a brokerage OFX or QFX file (one with an investment statement) and a brokerage CSV file (with symbol, quantity and action columns). A GnuCash book is offered under **Not right?** as **Investments**. Everything is shown for review first; nothing is saved until you click **Import**.",
+      },
+      {
+        kind: "steps",
+        items: [
+          "Open **Import**, click **Choose file** and pick the file. Files are read on this computer.",
+          "Choose the **Brokerage account** the lines belong to, or click **Add brokerage account**.",
+          "If an OFX file holds more than one account, pick each one under **Account in this file** and choose its own brokerage account. After one account is imported, click **Import the next account**.",
+          "For a CSV file, check the **Column mapping** and click **Save mapping** to reuse it for files with the same columns.",
+          "Check the **Securities**, choose an account under **Accounts for cash** where asked, and settle every line marked **Basis unknown**.",
+          "Click **Import**. While it runs, the review and **Choose another file** are locked.",
+        ],
+      },
+      { kind: "heading", text: "Column mapping for a CSV file" },
+      {
+        kind: "list",
+        items: [
+          "Pick the column for each field, the date format and the number style, and say what each action word means.",
+          "Tick **Amount excludes fees** when the amount column is the gross figure and the fees column is charged on top of it. Leave it unticked when the amount already is the net cash figure, fees included.",
+          "If a mapping you saved can no longer be read, fin-app says so, ignores it and guesses the columns again; check them before you import.",
+        ],
+      },
+      { kind: "heading", text: "Lines you already have" },
+      {
+        kind: "text",
+        text: "A line already in your book is marked **Already in your book** and is not added again. A line with no transaction id that repeats an earlier line of the same file (same date, security, quantity and amount) is also flagged, but it may be a real second trade: tick **Keep both** on that line to import it as a second transaction. A line with a transaction id is never flagged as a repeat of another line.",
+      },
+      { kind: "heading", text: "What is not imported" },
+      {
+        kind: "text",
+        text: "Every part of the file that fin-app does not turn into a line is listed under **Not imported**, with where it was and what it said. A new security must keep a name; an empty name blocks **Import**.",
+      },
+    ],
+    related: ["investments", "import-overview", "import-statement"],
+    page: { id: "import", label: "Import" },
+  },
+  {
     id: "investments",
     title: "Investments",
     section: "Books",
@@ -224,7 +284,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         kind: "list",
         items: [
           "Every part of the file that fin-app does not turn into a line is listed under **Not imported**, with where it was and what it said. Examples are capital gain records, transfers between accounts, options and rows whose action is not mapped.",
-          "A file with statements for more than one account is imported into the one account you choose, after you tick **Import all lines into this account**. Splitting by account is not available yet.",
+          "A file with statements for more than one account is split by account: pick each one under **Account in this file** and choose its own brokerage account.",
           "Nothing is saved until you click **Import**. After it, **Open Portfolio** shows the holdings and lots.",
         ],
       },
@@ -256,7 +316,7 @@ export const INVESTMENTS_TOPICS: readonly HelpTopic[] = [
         text: "Gains in the app are for your own records. They are not tax advice; check your brokerage's tax forms.",
       },
     ],
-    related: ["import-overview", "register", "reports", "accounts-and-categories"],
+    related: ["import-investments", "register", "reports", "accounts-and-categories"],
     page: { id: "settings", label: "Settings" },
   },
 ];

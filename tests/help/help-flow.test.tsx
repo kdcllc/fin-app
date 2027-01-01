@@ -5,6 +5,7 @@
  * titles are read from HELP_TOPICS, never typed here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "../support/typed-mock";
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HELP_TOPICS, helpTopic } from "../../src/help";
@@ -14,7 +15,7 @@ import { openTestDb, type TestDb } from "../support/test-db";
 let t: TestDb;
 let persistedSettings: AppSettings;
 const update = vi.hoisted(() => ({ result: { status: "none" } as { status: string } }));
-const openBookMock = vi.fn(async () => ({ db: t.db, repos: t.repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: t.db, repos: t.repos }));
 
 vi.mock("../../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
@@ -108,6 +109,7 @@ beforeEach(() => {
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };

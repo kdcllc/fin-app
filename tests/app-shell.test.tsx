@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
-import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+  type MockInstance,
+} from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
@@ -9,7 +18,7 @@ import { DEFAULT_ACCOUNT_VIEW_STATE } from "../src/core/account-view-types";
 import { runScheduledBackupIfDue } from "../src/backup";
 import type { SharedBookStatus, SharedOpenResult } from "../src/shared-book";
 
-const revealItemInDirMock = vi.fn(async () => {});
+const revealItemInDirMock = mockTaking<[string]>()(async () => {});
 const reposStub: Repositories = {
   accounts: {} as Repositories["accounts"],
   agentQueries: {} as Repositories["agentQueries"],
@@ -34,27 +43,25 @@ const reposStub: Repositories = {
   } as unknown as Repositories["ledger"],
   payees: {
     list: vi.fn(async () => []),
-  } as Repositories["payees"],
+  } as unknown as Repositories["payees"],
   payments: {
     list: vi.fn(async () => []),
-  } as Repositories["payments"],
+  } as unknown as Repositories["payments"],
   recurringBills: {
     list: vi.fn(async () => []),
     listSuggestionDismissals: vi.fn(async () => []),
     listPaymentLinks: vi.fn(async () => []),
-  } as Repositories["recurringBills"],
+  } as unknown as Repositories["recurringBills"],
   statements: {
     latestStatementBalance: vi.fn(async () => null),
     listImports: vi.fn(async () => []),
   } as unknown as Repositories["statements"],
   batch: vi.fn(async () => []),
-  withTransaction: vi.fn(async (work: (repos: Repositories) => Promise<unknown>) =>
-    work(reposStub),
-  ),
-};
+  withTransaction: async <T,>(work: (repos: Repositories) => Promise<T>) => work(reposStub),
+} as unknown as Repositories;
 const dbStub = {} as Database;
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos: reposStub }));
-const dialogOpenMock = vi.fn(async () => null as string | null);
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos: reposStub }));
+const dialogOpenMock = mockTaking<[unknown]>()(async () => null as string | null);
 const appConfigDirMock = vi.fn(async () => "/home/test/.config/fin-app/");
 const joinPathMock = vi.fn(async (a: string, b: string) => `${a}/${b}`);
 const invokeMock = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async () => undefined);
@@ -195,6 +202,7 @@ describe("app shell acceptance behavior", () => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
       bookMode: "local",
+      lastSharedPath: null,
       defaultYear: null,
       backups: {
         enabled: false,
@@ -364,14 +372,26 @@ describe("app shell acceptance behavior", () => {
 
     describe("Statements -> Import statement", () => {
       const stub = reposStub as unknown as Record<string, unknown>;
+      let warnSpy: MockInstance<typeof console.warn>;
       beforeEach(() => {
+        // Every method the statement sync (runSync) and the panel call, so nothing throws into
+        // the sync's own warning path.
         stub.statementLibrary = {
           listByAccount: vi.fn(async () => []),
           listAll: vi.fn(async () => []),
-          backfillFromImports: vi.fn(async () => ({ added: 0 })),
+          backfillFromImports: vi.fn(async () => ({ added: 0, skipped: 0 })),
+          listFolderAliases: vi.fn(async () => []),
+          addFolderAlias: vi.fn(async () => undefined),
+          setMonth: vi.fn(async () => undefined),
+          setMonthGuessFailed: vi.fn(async () => undefined),
+          needingIndex: vi.fn(async () => []),
         };
+        warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       });
       afterEach(() => {
+        // S8: a complete stub means the sync never reaches a console warning.
+        expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes("statement"))).toEqual([]);
+        warnSpy.mockRestore();
         delete stub.statementLibrary;
       });
 
@@ -663,6 +683,7 @@ describe("app shell acceptance behavior", () => {
       lockHolder: null,
       lastError: null,
       conflictCopyPath: null,
+      conflictCopyReason: null,
       ...patch,
     });
     const probeResult = {

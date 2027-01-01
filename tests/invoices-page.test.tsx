@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -89,6 +88,9 @@ async function menuAction(user: ReturnType<typeof userEvent.setup>, name: string
 }
 
 beforeEach(async () => {
+  // The fixtures date their invoices in January to March and need them past due; pin only the
+  // Date (timers stay real) to mid-year so the suite does not depend on the day it runs.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(THIS_YEAR, 5, 15, 12) });
   bridge.archiveInvoiceDocuments.mockReset();
   bridge.attachInvoiceFile.mockReset();
   dialog.open.mockReset();
@@ -107,6 +109,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   t.close();
+  vi.useRealTimers();
 });
 
 describe("InvoicesPage list", () => {

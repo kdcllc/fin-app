@@ -120,7 +120,7 @@ describe("the fixture and the TypeScript side agree in both directions", () => {
       "data_brokers_tavily_search",
       "data_brokers_read_export",
     ]) {
-      const spec = (C as Record<string, { args?: Record<string, unknown> }>)[cmd];
+      const spec = (C as Record<string, { args?: Record<string, unknown> | null }>)[cmd];
       expect(sent[cmd]).toEqual(Object.keys(spec.args ?? {}).sort());
     }
   });

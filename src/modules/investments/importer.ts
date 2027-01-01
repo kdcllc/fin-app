@@ -1,5 +1,6 @@
 /** The investments importer: tells the Import page which files it reads and shows its review. */
 import {
+  GNUCASH_EXTENSIONS,
   guessInvestmentCsvMapping,
   isInvestmentOfx,
   parseCsvTable,
@@ -8,8 +9,6 @@ import {
 import type { ModuleImporter } from "../types";
 import { InvestmentImportReview } from "./InvestmentImportReview";
 import { extensionOf } from "./investment-import-helpers";
-
-const GNUCASH_EXTENSIONS: ReadonlySet<string> = new Set(["gnucash", "sqlite", "db", "sql", "xml"]);
 
 /** A CSV is an investment file when its header has symbol, quantity and action columns. */
 function csvLooksLikeInvestments(textHead: string | null): boolean {

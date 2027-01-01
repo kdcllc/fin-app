@@ -11,7 +11,7 @@ const { invokeMock } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 
-import { formatLocalIsoDate } from "../src/core";
+import { formatLocalIsoDate, getRecurringDashboardMonth } from "../src/core";
 import { BillsGridPage } from "../src/pages/BillsGridPage";
 import { PaymentsPage } from "../src/pages/PaymentsPage";
 import { daysBetween, dueText } from "../src/pages/bills/bill-ui-helpers";
@@ -296,5 +296,162 @@ describe("recurring bills in Bills to pay (the Dashboard's due and overdue)", ()
     expect(powerRows).toHaveLength(1);
     expect(powerRows[0].textContent).toContain("$81.50");
     expect(within(powerRows[0]).getByRole("button").textContent).toBe("Find payment");
+  });
+});
+
+describe("Bills from another year (BG-1)", () => {
+  let t: TestDb;
+  let lib: FakeLibrary;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 0, 1, 12, 0, 0));
+    window.localStorage.setItem("finapp.bills.showAll", "true");
+    window.localStorage.setItem("finapp.bills.statusFilter", '["due"]');
+    t = openTestDb();
+    lib = createFakeLibrary();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd, args) => lib.handle(cmd, args));
+  });
+
+  afterEach(() => {
+    cleanup();
+    t.close();
+    window.localStorage.clear();
+    vi.useRealTimers();
+  });
+
+  it("names a December bill due in January in the 2027 grid and opens it in 2026", async () => {
+    const payee = await t.repos.payees.insert({ name: "Sample Electric Co" });
+    const bill = await t.repos.bills.createBill(payee.id, "2026-12");
+    await t.repos.bills.updateFields(bill.id, {
+      amount_due_cents: 5125,
+      due_date: "2027-01-05",
+      reviewed: true,
+    });
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={t.repos} initialYear={2027} />);
+
+    const notice = await screen.findByText(/Not in the 2027 grid: 1 bill due from 2026/);
+    // The status-filter empty state names the bill instead of saying none exist.
+    expect((await screen.findByText(/No due bills in 2027/)).parentElement?.textContent).toContain(
+      "1 bill due from 2026",
+    );
+    expect(notice).toBeTruthy();
+    // The notice is an info alert (role status) around the text only, not the action button.
+    const alert = notice.closest('[role="status"]') as HTMLElement;
+    expect(alert.classList.contains("ui-alert--info")).toBe(true);
+    expect(alert.textContent).toContain("Not in the 2027 grid");
+    expect(within(alert).queryByRole("button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show 2026" }).closest('[role="status"]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show 2026" }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Grid year") as HTMLInputElement).value).toBe("2026"),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Sample Electric Co");
+    await waitFor(() =>
+      expect(screen.getByRole("rowheader", { name: "Sample Electric Co" })).toBeTruthy(),
+    );
+    expect(screen.queryByText(/Not in the 2026 grid/)).toBeNull();
+  });
+
+  it("shows every unpaid recurring bill of the grid year, not only the next 14 days", async () => {
+    window.localStorage.removeItem("finapp.bills.showAll");
+    window.localStorage.removeItem("finapp.bills.statusFilter");
+    const early = await t.repos.payees.insert({ name: "Sample Rent Co" });
+    const late = await t.repos.payees.insert({ name: "Sample Cable Co" });
+    const spring = await t.repos.payees.insert({ name: "Sample Tax Co" });
+    await t.repos.recurringBills.insert({
+      payee_id: early.id,
+      frequency: "monthly",
+      due_day: 9,
+      expected_amount_cents: 90000,
+    });
+    await t.repos.recurringBills.insert({
+      payee_id: late.id,
+      frequency: "monthly",
+      due_day: 28,
+      expected_amount_cents: 6000,
+    });
+    await t.repos.recurringBills.insert({
+      payee_id: spring.id,
+      frequency: "annual",
+      due_day: 15,
+      anchor_month: 3,
+      expected_amount_cents: 12000,
+    });
+    render(<BillsGridPage repos={t.repos} initialYear={2027} />);
+
+    const grid = await screen.findByRole("table", { name: "Bills grid 2027" });
+    const rowOf = (name: string) =>
+      within(grid)
+        .getAllByRole("row")
+        .find((r) => r.textContent?.includes(name)) as HTMLElement;
+    await waitFor(() => expect(rowOf("Sample Cable Co")).toBeTruthy());
+    expect(rowOf("Sample Rent Co").textContent).toContain("2027-01-09");
+    expect(rowOf("Sample Cable Co").textContent).toContain("2027-01-28");
+    expect(rowOf("Sample Tax Co").textContent).toContain("2027-03-15");
+  });
+
+  it("shows no recurring row or Overdue marker in a past-year grid", async () => {
+    window.localStorage.removeItem("finapp.bills.showAll");
+    window.localStorage.removeItem("finapp.bills.statusFilter");
+    const payee = await t.repos.payees.insert({ name: "Sample Gas Co" });
+    await t.repos.recurringBills.insert({
+      payee_id: payee.id,
+      frequency: "monthly",
+      due_day: 12,
+      expected_amount_cents: 4000,
+    });
+    const { container } = render(<BillsGridPage repos={t.repos} initialYear={2025} />);
+    await screen.findByRole("heading", { level: 1, name: "Bills Grid" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("rowheader", { name: "Sample Gas Co" })).toBeNull();
+    expect(container.querySelector(".bills-status--overdue")).toBeNull();
+  });
+
+  it("matches the Dashboard for a bill due on the last day of a past month", async () => {
+    window.localStorage.removeItem("finapp.bills.showAll");
+    window.localStorage.removeItem("finapp.bills.statusFilter");
+    vi.setSystemTime(new Date(2027, 2, 10, 12));
+    const payee = await t.repos.payees.insert({ name: "Sample Trash Co" });
+    await t.repos.recurringBills.insert({
+      payee_id: payee.id,
+      frequency: "monthly",
+      due_day: 31,
+      expected_amount_cents: 2500,
+    });
+    const january = await getRecurringDashboardMonth(t.repos, {
+      year: 2027,
+      month: 1,
+      toleranceCents: 500,
+    });
+    const expected = [...january.overdue, ...january.due].map((i) => i.due_date);
+    expect(expected).toEqual(["2027-01-31"]);
+    render(<BillsGridPage repos={t.repos} initialYear={2027} />);
+    const grid = await screen.findByRole("table", { name: "Bills grid 2027" });
+    const row = await waitFor(() => {
+      const r = within(grid)
+        .getAllByRole("row")
+        .find((x) => x.textContent?.includes("Sample Trash Co"));
+      expect(r).toBeTruthy();
+      return r as HTMLElement;
+    });
+    expect(row.textContent).toContain("2027-01-31");
+  });
+
+  it("logs no warning when the desktop bridge is missing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    invokeMock.mockReset();
+    invokeMock.mockRejectedValue(
+      new TypeError("Cannot read properties of undefined (reading 'invoke')"),
+    );
+    render(<BillsGridPage repos={t.repos} initialYear={2027} />);
+    await screen.findByRole("heading", { level: 1, name: "Bills Grid" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

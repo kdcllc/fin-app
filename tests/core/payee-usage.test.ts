@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { duplicatePayeeGroups, payeeIsInUse, payeeUsageText } from "../../src/core";
+import {
+  duplicatePayeeGroups,
+  payeeIsInUse,
+  payeeNameKey,
+  payeeUsageText,
+  statementNameKey,
+} from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
@@ -9,6 +15,14 @@ beforeEach(() => {
 afterEach(() => t.close());
 
 const none = { transactions: 0, bills: 0, recurringBills: 0, insurancePolicies: 0, receipts: 0 };
+
+describe("payeeNameKey", () => {
+  it("is the one key: apostrophes join, punctuation and case are ignored", () => {
+    expect(payeeNameKey("Maple's")).toBe(payeeNameKey("MAPLES"));
+    expect(payeeNameKey("  Acme,  Store ")).toBe("acme store");
+    expect(statementNameKey("Maple's")).toBe(payeeNameKey("MAPLES"));
+  });
+});
 
 describe("payeeUsageText", () => {
   it("lists what uses the payee, and says when it can be deleted", () => {

@@ -4,7 +4,6 @@
  * copy the source file to the archive and record path + sha256; failures never undo the import;
  * history offers "Show archived file". `archiveImportFile` and the opener are mocked.
  */
-import React from "react";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +12,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { PdfPort, PdfTextDocument } from "../src/core";
 import { StatementsPage } from "../src/pages/StatementsPage";
+import { ToastRegion } from "../src/components";
 import { ImportPage } from "../src/pages/ImportPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -29,7 +29,10 @@ const revealMock = vi.hoisted(() => vi.fn<(path: string) => Promise<void>>());
 vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveMock }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: revealMock }));
 const registerMock = vi.hoisted(() => vi.fn<(args: Record<string, unknown>) => Promise<void>>());
-vi.mock("../src/statement-library", () => ({ registerImportedStatement: registerMock }));
+vi.mock("../src/statement-library", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/statement-library")>()),
+  registerImportedStatement: registerMock,
+}));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(HERE, "fixtures/statements");
@@ -261,11 +264,13 @@ describe("spreadsheet import archiving", () => {
   async function runImport() {
     const user = userEvent.setup();
     render(
-      <ImportPage
-        repos={t.repos}
-        pickWorkbookPath={async () => "/tmp/fixture.xlsx"}
-        readWorkbook={async () => payload}
-      />,
+      <ToastRegion>
+        <ImportPage
+          repos={t.repos}
+          pickWorkbookPath={async () => "/tmp/fixture.xlsx"}
+          readWorkbook={async () => payload}
+        />
+      </ToastRegion>,
     );
     await user.click(screen.getByRole("button", { name: "Choose workbook" }));
     await screen.findByLabelText(/^Payee for /);
@@ -280,7 +285,7 @@ describe("spreadsheet import archiving", () => {
   it("archives the workbook with the single target account and records it in import_log", async () => {
     await runImport();
     const note = await screen.findByText(`Archived to ${ARCHIVED}`);
-    expect(note.closest(".ui-toast")).toBeTruthy();
+    expect(note.closest(".ui-toast-region .ui-toast")).toBeTruthy();
     expect(archiveMock).toHaveBeenCalledWith({
       sourcePath: "/tmp/fixture.xlsx",
       accountLabel: "Checking",

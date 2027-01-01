@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
@@ -30,7 +31,10 @@ class GatedProvider implements LlmProvider {
     onEvent({ kind: "token", text: answer });
     return { message: { role: "assistant", content: answer }, cancelled: false };
   }
-  async cancel(): Promise<void> {}
+  cancelled: string[] = [];
+  async cancel(requestId: string): Promise<void> {
+    this.cancelled.push(requestId);
+  }
 }
 
 const DEFAULTS: AiSettings = {
@@ -56,10 +60,10 @@ let t: TestDb;
 let provider: GatedProvider;
 let repos: Repositories;
 const dbStub = { marker: "db" };
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos }));
 let persistedSettings: AppSettings;
 
-vi.mock("../src/book", () => ({ openBook: () => openBookMock() }));
+vi.mock("../src/book", () => ({ openBook: (path: string) => openBookMock(path) }));
 vi.mock("../src/backup", () => ({ runScheduledBackupIfDue: async () => ({ status: "skipped" }) }));
 vi.mock("../src/updater", () => ({ checkForUpdate: async () => ({ status: "none" }) }));
 vi.mock("../src/settings", () => ({
@@ -226,7 +230,7 @@ describe("Ask restores the last conversation and draft", () => {
 });
 
 describe("a new chat closed mid-turn", () => {
-  it("restores the persisted answer with no interrupted notice", async () => {
+  it("cancels the running request and restores the chat with no interrupted notice (UXP-B18)", async () => {
     const user = userEvent.setup();
     const view = render(<ChatPage repos={repos} />);
     await waitFor(() => expect(composer().disabled).toBe(false));
@@ -234,16 +238,45 @@ describe("a new chat closed mid-turn", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(provider.calls).toBe(1));
     view.unmount();
+    // Closing the page cancels its request instead of letting it run on beside a later turn.
+    await waitFor(() => expect(provider.cancelled).toHaveLength(1));
     provider.gates[0]?.release("Background answer");
     await waitFor(async () => {
       const [conv] = await repos.chat.listConversations();
       expect(conv).toBeTruthy();
-      expect((await repos.chat.getMessages(conv!.id)).length).toBe(2);
+      expect((await repos.chat.getMessages(conv!.id)).length).toBe(1);
     });
     await new Promise((r) => setTimeout(r, 20));
+    expect(provider.calls).toBe(1); // no further request after the cancel
     render(<ChatPage repos={repos} />);
-    expect(await screen.findByText("Background answer")).toBeTruthy();
+    expect((await screen.findAllByText("Brand new question")).length).toBeGreaterThan(0);
     expect(screen.queryByText("The previous request was interrupted — ask again.")).toBeNull();
+  });
+});
+
+describe("chat memory follows the book", () => {
+  it("UXP-B19: a page handed another book's repositories does not file its draft under it", async () => {
+    const user = userEvent.setup();
+    const other = { ...repos } as Repositories;
+    const view = render(<ChatPage repos={repos} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.type(composer(), "Draft of the first book");
+    view.rerender(<ChatPage repos={other} />);
+    view.unmount();
+    // The second book's tab opens with nothing carried over from the first.
+    render(<ChatPage repos={other} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    expect(composer().value).toBe("");
+  });
+
+  it("keeps the draft for the same book", async () => {
+    const user = userEvent.setup();
+    const view = render(<ChatPage repos={repos} />);
+    await waitFor(() => expect(composer().disabled).toBe(false));
+    await user.type(composer(), "Same book draft");
+    view.unmount();
+    render(<ChatPage repos={repos} />);
+    await waitFor(() => expect(composer().value).toBe("Same book draft"));
   });
 });
 

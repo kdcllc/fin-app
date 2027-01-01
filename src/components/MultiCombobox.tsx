@@ -168,11 +168,12 @@ export function MultiCombobox({
           </li>
         ))}
       </ul>
-      {open && !disabled && filtered.length === 0 ? (
-        <div className="ui-multicombo__empty" role="status">
-          {emptyText}
-        </div>
-      ) : null}
+      {/* The live region is always present, so a change of its text is announced. */}
+      <div aria-live="polite" aria-atomic="true">
+        {open && !disabled && filtered.length === 0 ? (
+          <div className="ui-multicombo__empty">{emptyText}</div>
+        ) : null}
+      </div>
     </div>
   );
 }

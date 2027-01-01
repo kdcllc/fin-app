@@ -2,8 +2,8 @@
 // The whole path with the real pages and core: enter the application ID, connect, send an invoice,
 // and what is marked in the book. Only the Tauri boundary is mocked (`invoke`, the settings store,
 // the opener and the archive bridge).
-import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -72,7 +72,7 @@ let t: TestDb;
 let repos: Repositories;
 let biz: Business;
 let alpha: Customer;
-let onOpenPage: ReturnType<typeof vi.fn>;
+let onOpenPage: Mock<NonNullable<ComponentProps<typeof InvoicesPage>["onOpenPage"]>>;
 
 function sendCalls() {
   return h.invoke.mock.calls.filter(([cmd]) => cmd === "outlook_send");

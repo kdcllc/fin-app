@@ -23,19 +23,21 @@ export function nextTurnId(): number {
   return turnCounter;
 }
 
-let currentKey: unknown = null;
+// The book is held weakly: a closed or replaced book's repositories are never kept alive by the
+// remembered chat. Once they are gone the entry is dead and reads as "nothing remembered".
+let currentKey: WeakRef<object> | null = null;
 let memory: ChatMemory | null = null;
 
-/** Remember the chat state for the book identified by `bookKey`. */
-export function rememberChat(bookKey: unknown, state: ChatMemory): void {
-  currentKey = bookKey;
+/** Remember the chat state for the book identified by `bookKey`; it replaces any other book's. */
+export function rememberChat(bookKey: object, state: ChatMemory): void {
+  currentKey = new WeakRef(bookKey);
   memory = { ...state };
 }
 
-/** The remembered state for this book; a different book clears the memory and returns null. */
-export function recallChat(bookKey: unknown): ChatMemory | null {
+/** The remembered state for this book; a different (or released) book clears the memory. */
+export function recallChat(bookKey: object): ChatMemory | null {
   if (memory === null) return null;
-  if (currentKey !== bookKey) {
+  if (currentKey?.deref() !== bookKey) {
     forgetChat();
     return null;
   }

@@ -453,6 +453,26 @@ describe("AiSettingsSection", () => {
     expect(select.selectedOptions[0]!.textContent).toBe("gone:3b");
   });
 
+  it("IMP-B33: a saved Ask model that is no longer installed stays selected, marked not installed", async () => {
+    loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, primaryModel: "gone-ask:7b" });
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Ask model")) as HTMLSelectElement;
+    await waitFor(() =>
+      expect(select.selectedOptions[0]!.textContent).toBe("gone-ask:7b (not installed)"),
+    );
+    expect(select.value).toBe("gone-ask:7b");
+  });
+
+  it("IMP-B33: a saved Statements model that is no longer installed stays selected, marked not installed", async () => {
+    loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, statementsModel: "gone-read:3b" });
+    render(<AiSettingsSection />);
+    const select = (await screen.findByLabelText("Statements model")) as HTMLSelectElement;
+    await waitFor(() =>
+      expect(select.selectedOptions[0]!.textContent).toBe("gone-read:3b (not installed)"),
+    );
+    expect(select.value).toBe("gone-read:3b");
+  });
+
   it("the save error can be dismissed", async () => {
     saveAiSettingsMock.mockRejectedValue(new Error("disk full"));
     const user = userEvent.setup();
@@ -510,6 +530,59 @@ describe("AiSettingsSection", () => {
       render(<AiSettingsSection repos={null} />);
       await screen.findByLabelText("Embed model");
       expect(screen.getByText("Open a book to add or index statements.")).toBeTruthy();
+    });
+
+    it("SL-F18: the embed select lists embedding models only", async () => {
+      render(<AiSettingsSection repos={repos} />);
+      const embed = (await screen.findByLabelText("Embed model")) as HTMLSelectElement;
+      await waitFor(() => expect(embed.options.length).toBeGreaterThan(1));
+      expect(Array.from(embed.options).map((o) => o.textContent)).toEqual([
+        "Off",
+        "nomic-embed-text",
+      ]);
+    });
+
+    it("SL-F18: Add imported statements works without an embed model; Index statements does not", async () => {
+      libMock.backfill.mockReset().mockResolvedValue({ added: 1, skipped: 0 });
+      const user = userEvent.setup();
+      render(<AiSettingsSection repos={repos} />);
+      await screen.findByLabelText("Embed model");
+      const add = screen.getByRole("button", { name: "Add imported statements" });
+      expect((add as HTMLButtonElement).disabled).toBe(false);
+      expect(
+        (screen.getByRole("button", { name: "Index statements" }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+      await user.click(add);
+      expect(await screen.findByText("Added 1 imported statements, skipped 0.")).toBeTruthy();
+    });
+
+    it("SL-F17: aria-describedby only points at the reason when that reason is on screen", async () => {
+      loadAiSettingsMock.mockResolvedValue({ ...DEFAULTS, embedModel: "nomic-embed-text" });
+      render(<AiSettingsSection repos={repos} />);
+      const embed = (await screen.findByLabelText("Embed model")) as HTMLSelectElement;
+      await waitFor(() => expect(embed.value).toBe("nomic-embed-text"));
+      // A book and a saved embed model: nothing blocks, so no reason is rendered or referenced.
+      for (const name of ["Add imported statements", "Index statements"]) {
+        const button = screen.getByRole("button", { name });
+        expect(button.hasAttribute("aria-describedby")).toBe(false);
+      }
+      expect(document.getElementById("ai-library-reason")).toBeNull();
+    });
+
+    it("SL-F17: a blocked button references the rendered reason", async () => {
+      render(<AiSettingsSection repos={repos} />);
+      await screen.findByLabelText("Embed model");
+      const index = screen.getByRole("button", { name: "Index statements" });
+      const id = index.getAttribute("aria-describedby");
+      expect(id).toBe("ai-library-reason");
+      expect(document.getElementById(id as string)?.textContent).toBe(
+        "Choose an embed model and save first.",
+      );
+      expect(
+        screen
+          .getByRole("button", { name: "Add imported statements" })
+          .hasAttribute("aria-describedby"),
+      ).toBe(false);
     });
 
     it("notes that a model change re-indexes the statements", async () => {

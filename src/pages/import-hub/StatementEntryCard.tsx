@@ -65,7 +65,10 @@ export function StatementEntryCard({
   return (
     <Card className="import-hub__statement" aria-label="Bank or card statement">
       <h2 className="import-hub__card-title">Bank or card statement</h2>
-      <p className="muted">PDF, OFX, QFX, CSV or TXT. Files are read on this computer.</p>
+      <p className="muted">
+        Import transactions reads PDF, OFX, QFX or CSV. Store statement only keeps PDF, OFX, QFX,
+        CSV or TXT. Files are read on this computer.
+      </p>
       <Field label="Account" error={loadError}>
         {(props) => (
           <Select

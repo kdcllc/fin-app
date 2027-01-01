@@ -2,7 +2,7 @@
  * Settings page: tabs (Appearance, Backups, Updates, Shared book, AI assistant, one per module section) that stay
  * mounted while hidden. All values persist via the settings store and survive restart.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { backupNow, listBackups, restoreBackup, type BackupInfo } from "../backup";
@@ -65,6 +65,9 @@ const SETTINGS_TABS: TabItem[] = [
 ];
 
 /** Reads the tab a page-open request names; null when it names none. */
+/** How long typing in Default year must pause before it is saved (blur and Enter save at once). */
+const DEFAULT_YEAR_PAUSE_MS = 500;
+
 function requestedTab(params: PageParams | null | undefined): string | null {
   const value = params?.settingsTab;
   if (typeof value !== "string") return null;
@@ -176,6 +179,8 @@ export function SettingsPage({
   const [requestedTabId, setTab] = useState<string>(() => requestedTab(params) ?? "appearance");
   const [error, setError] = useState<string | null>(null);
   const [bookError, setBookError] = useState<string | null>(null);
+  /** What is typed in Default year until it is committed (blur or Enter); null shows the saved year. */
+  const [yearDraft, setYearDraft] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -347,6 +352,36 @@ export function SettingsPage({
       report(errorMessage(e));
     }
   }
+
+  /** Save the typed default year once: a slow write never drops a digit typed meanwhile. */
+  function commitDefaultYear() {
+    if (yearDraft === null) return;
+    const raw = yearDraft.trim();
+    const year = raw === "" ? null : Number(raw);
+    if (year !== null && !Number.isInteger(year)) {
+      setYearDraft(null);
+      return;
+    }
+    if (year === settings.defaultYear) {
+      setYearDraft(null);
+      return;
+    }
+    const committed = yearDraft;
+    void run(() => onUpdate({ defaultYear: year }), setBookError).finally(() =>
+      setYearDraft((current) => (current === committed ? null : current)),
+    );
+  }
+
+  // A pause in typing saves too (blur and Enter save at once): never one write per keystroke.
+  const commitYearRef = useRef(commitDefaultYear);
+  useEffect(() => {
+    commitYearRef.current = commitDefaultYear;
+  });
+  useEffect(() => {
+    if (yearDraft === null) return;
+    const timer = setTimeout(() => commitYearRef.current(), DEFAULT_YEAR_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [yearDraft]);
 
   const refreshBackupList = useCallback(async () => {
     if (settings.bookPath === null) {
@@ -990,14 +1025,12 @@ export function SettingsPage({
                       type="number"
                       inputMode="numeric"
                       placeholder="current year"
-                      value={settings.defaultYear ?? ""}
+                      value={yearDraft ?? settings.defaultYear ?? ""}
                       disabled={readOnly}
-                      onChange={(e) => {
-                        const raw = e.currentTarget.value;
-                        const year = raw === "" ? null : Number.parseInt(raw, 10);
-                        if (year === null || Number.isInteger(year)) {
-                          void run(() => onUpdate({ defaultYear: year }), setBookError);
-                        }
+                      onChange={(e) => setYearDraft(e.currentTarget.value)}
+                      onBlur={commitDefaultYear}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitDefaultYear();
                       }}
                     />
                   </Field>

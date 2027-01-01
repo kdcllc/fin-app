@@ -795,16 +795,24 @@ export function createLedgerRepo(db: Database): LedgerRepo {
       if (existing.system_role !== null) {
         throw new ValidationError("System accounts cannot be deleted.");
       }
-      const [splits, children, payees, imports, reconciliations] = await Promise.all([
-        count("SELECT COUNT(*) AS count FROM splits WHERE account_id = ?", [id]),
-        count("SELECT COUNT(*) AS count FROM accounts WHERE parent_id = ?", [id]),
-        count(
-          "SELECT COUNT(*) AS count FROM payees WHERE default_category_id = ? OR default_account_id = ?",
-          [id, id],
-        ),
-        count("SELECT COUNT(*) AS count FROM transactions WHERE import_account_id = ?", [id]),
-        count("SELECT COUNT(*) AS count FROM reconciliations WHERE account_id = ?", [id]),
-      ]);
+      const [splits, children, payees, imports, reconciliations, statementFiles] =
+        await Promise.all([
+          count("SELECT COUNT(*) AS count FROM splits WHERE account_id = ?", [id]),
+          count("SELECT COUNT(*) AS count FROM accounts WHERE parent_id = ?", [id]),
+          count(
+            "SELECT COUNT(*) AS count FROM payees WHERE default_category_id = ? OR default_account_id = ?",
+            [id, id],
+          ),
+          count("SELECT COUNT(*) AS count FROM transactions WHERE import_account_id = ?", [id]),
+          count("SELECT COUNT(*) AS count FROM reconciliations WHERE account_id = ?", [id]),
+          count("SELECT COUNT(*) AS count FROM statement_files WHERE account_id = ?", [id]),
+        ]);
+      // Statement library rows would be cascade-dropped with the account; refuse instead.
+      if (statementFiles > 0) {
+        throw new EntityInUseError(
+          `Account ${id} has ${statementFiles} statement file(s) in the statement library; remove them from its statements before deleting the account.`,
+        );
+      }
       if (splits > 0 || children > 0 || payees > 0 || imports > 0 || reconciliations > 0) {
         throw new EntityInUseError(
           `Account ${id} is still referenced by splits, child accounts, payee defaults, imported transactions or reconciliations.`,

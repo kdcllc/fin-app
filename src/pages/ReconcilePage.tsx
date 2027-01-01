@@ -126,7 +126,29 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
   const [barErrorTick, setBarErrorTick] = useState(0);
   const errorRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const focusBack = useRef(false);
+
+  // The toast corner sits above the sticky action bar, however tall it gets (a long reason
+  // wraps it): the region follows the bar's height and goes back when the page closes.
+  useEffect(() => {
+    const bar = actionsRef.current;
+    const region = document.querySelector<HTMLElement>(".ui-toast-region");
+    if (!loaded || bar === null || region === null) return;
+    const place = () => {
+      region.style.setProperty(
+        "bottom",
+        `max(4.5rem, calc(${bar.getBoundingClientRect().height}px + var(--space-4)))`,
+      );
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      region.style.removeProperty("bottom");
+    };
+  }, [loaded]);
 
   const enteredCents = parseCurrencyToCents(balanceText);
 
@@ -654,7 +676,7 @@ export function ReconcilePage({ repos, accountId, onClose, onDirtyChange }: Reco
         />
       </Card>
 
-      <div className="reconcile-actions">
+      <div className="reconcile-actions" ref={actionsRef}>
         <Toolbar aria-label="Reconcile actions">
           {session === null ? (
             <ToolbarButton

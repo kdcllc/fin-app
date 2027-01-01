@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -39,7 +39,7 @@ let t: TestDb;
 let repos: Repositories;
 let biz: Business;
 let alpha: Customer;
-let onOpenPage: ReturnType<typeof vi.fn>;
+let onOpenPage: Mock<NonNullable<ComponentProps<typeof EstimatesPage>["onOpenPage"]>>;
 
 function renderPage(pageRepos: Repositories = repos) {
   return render(<EstimatesPage repos={pageRepos} onOpenPage={onOpenPage} />);

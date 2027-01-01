@@ -5,7 +5,7 @@
  * all seen in the Business tax report; and a move made on Payments seen in Manage Entities
  * and the register. Every name, date and amount is invented; the database is in memory.
  */
-import React, { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

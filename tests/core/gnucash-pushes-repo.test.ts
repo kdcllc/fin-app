@@ -37,11 +37,17 @@ describe("gnucashPushes repo", () => {
       ],
     );
     expect(await t.repos.gnucashPushes.pushedIds()).toEqual([a, b]);
-    const links = await t.repos.gnucashPushes.linksFor([b]);
+    const links = await t.repos.gnucashPushes.linksFor([b], "h1");
     expect(links).toEqual([
-      { transaction_id: b, push_id: pushId, txn_guid: GUID_B, content_hash: "c2" },
+      {
+        transaction_id: b,
+        push_id: pushId,
+        book_path_hash: "h1",
+        txn_guid: GUID_B,
+        content_hash: "c2",
+      },
     ]);
-    expect(await t.repos.gnucashPushes.linksFor([])).toEqual([]);
+    expect(await t.repos.gnucashPushes.linksFor([], "h1")).toEqual([]);
     const pushes = await t.repos.gnucashPushes.listPushes();
     expect(pushes).toHaveLength(1);
     expect(pushes[0]).toMatchObject({ id: pushId, book_path_hash: "h1", transaction_count: 2 });
@@ -130,5 +136,40 @@ describe("gnucashPushes repo", () => {
       [b, true],
     ]);
     expect(await t.repos.gnucashPushes.listByIds([b, 9999])).toHaveLength(1);
+  });
+});
+
+describe("gnucashPushes repo per book", () => {
+  it("chunks linksFor so a list over the SQL variable limit still works", async () => {
+    t = openTestDb();
+    const a = await txn("Sample chunk");
+    await t.repos.gnucashPushes.recordPush(
+      { book_path_hash: "h1", backup_path: "/tmp/x.bak", transaction_count: 1 },
+      [{ transaction_id: a, txn_guid: GUID_A, content_hash: "c1" }],
+    );
+    const ids = Array.from({ length: 40_000 }, (_, i) => a + i);
+    const links = await t.repos.gnucashPushes.linksFor(ids, "h1");
+    expect(links.map((l) => l.transaction_id)).toEqual([a]);
+  });
+
+  it("keeps one link per book, newestPushedDate and linksInOtherBooks by hash", async () => {
+    t = openTestDb();
+    const a = await txn("Sample book");
+    await t.repos.gnucashPushes.recordPush(
+      { book_path_hash: "h1", backup_path: "/tmp/x.bak", transaction_count: 1 },
+      [{ transaction_id: a, txn_guid: GUID_A, content_hash: "c1" }],
+    );
+    await t.repos.gnucashPushes.recordPush(
+      { book_path_hash: "h2", backup_path: "/tmp/y.bak", transaction_count: 1 },
+      [{ transaction_id: a, txn_guid: GUID_B, content_hash: "c1" }],
+    );
+    expect((await t.repos.gnucashPushes.linksFor([a], "h1"))[0].txn_guid).toBe(GUID_A);
+    expect((await t.repos.gnucashPushes.linksFor([a], "h2"))[0].txn_guid).toBe(GUID_B);
+    expect(await t.repos.gnucashPushes.linksFor([a], "h3")).toEqual([]);
+    expect(
+      (await t.repos.gnucashPushes.linksInOtherBooks([a], "h1")).map((l) => l.book_path_hash),
+    ).toEqual(["h2"]);
+    expect(await t.repos.gnucashPushes.newestPushedDate("h1")).toBe("2026-01-05");
+    expect(await t.repos.gnucashPushes.newestPushedDate("h3")).toBeNull();
   });
 });

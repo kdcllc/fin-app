@@ -27,6 +27,8 @@ const MONEY_MARKET = G("15");
 const EURO = G("14");
 const BROKERAGE = G("05");
 const ASSETS_PLACEHOLDER = G("01");
+/** Invented book path hash every test pushes under unless it says otherwise. */
+const BH = "book-hash-a";
 
 let t: TestDb;
 const ids: Record<string, number> = {};
@@ -67,7 +69,12 @@ afterEach(() => t.close());
 async function addTxn(
   date: string,
   splits: [string, number][],
-  extra: { memo?: string; source?: "manual" | "xlsx" | "gnucash"; check?: string } = {},
+  extra: {
+    memo?: string;
+    source?: "manual" | "xlsx" | "gnucash";
+    check?: string;
+    payeeId?: number;
+  } = {},
 ): Promise<number> {
   const xlsx =
     extra.source === "xlsx"
@@ -85,6 +92,7 @@ async function addTxn(
     memo: extra.memo ?? `Invented ${date}`,
     source: extra.source ?? "manual",
     check_number: extra.check ?? null,
+    ...(extra.payeeId === undefined ? {} : { payee_id: extra.payeeId }),
     ...xlsx,
     splits: splits.map(([k, cents]) => ({ account_id: ids[k], amount_cents: cents })),
   });
@@ -93,7 +101,12 @@ async function addTxn(
 
 const from = "2026-06-01";
 const byId = async (pushFrom = from) =>
-  new Map((await planPush(t.repos, fixture, { pushFrom })).map((c) => [c.transactionId, c]));
+  new Map(
+    (await planPush(t.repos, fixture, { pushFrom, bookPathHash: BH })).map((c) => [
+      c.transactionId,
+      c,
+    ]),
+  );
 
 describe("planPush statuses", () => {
   it("classifies every status and reason", async () => {
@@ -229,7 +242,7 @@ describe("buildPayload", () => {
       ["Unmapped", 100],
       ["Checking", -100],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [a, b]);
+    const payload = await buildPayload(t.repos, fixture, [a, b], BH);
     expect(payload.transactions).toHaveLength(2);
     const [pa, pb] = payload.transactions;
     expect(pa.postDate).toBe("2026-06-02 10:59:00");
@@ -248,8 +261,8 @@ describe("buildPayload", () => {
     const ck = pa.splits.find((s) => s.accountGuid === CHECKING)!;
     expect(ck).toMatchObject({ valueNum: -1067391, valueDenom: 100 });
     expect(pb.splits.map((s) => s.valueNum).sort()).toEqual([-1, 1]);
-    await expect(buildPayload(t.repos, fixture, [bad])).rejects.toThrow(/cannot be pushed/);
-    await expect(buildPayload(t.repos, fixture, [99999])).rejects.toThrow(/not found/);
+    await expect(buildPayload(t.repos, fixture, [bad], BH)).rejects.toThrow(/cannot be pushed/);
+    await expect(buildPayload(t.repos, fixture, [99999], BH)).rejects.toThrow(/not found/);
   });
 
   it("sign convention round trip: the full import's mapping gives the same fin-app amounts", async () => {
@@ -257,7 +270,7 @@ describe("buildPayload", () => {
       ["Electric", 4858],
       ["Checking", -4858],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [id]);
+    const payload = await buildPayload(t.repos, fixture, [id], BH);
     const pt = payload.transactions[0];
     // Re-express the payload as a GnuCash book transaction (value = num/denom -> cents).
     const book: GnucashBook = {
@@ -315,7 +328,7 @@ describe("buildPayload", () => {
       ["MoneyMarket", 1067391],
       ["Checking", -1067391],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [id]);
+    const payload = await buildPayload(t.repos, fixture, [id], BH);
     const mm = payload.transactions[0].splits.find((s) => s.accountGuid === MONEY_MARKET)!;
     expect(mm).toMatchObject({
       valueNum: 1067391,
@@ -350,8 +363,8 @@ describe("recordPushResult", () => {
       ["Groceries", 2000],
       ["Checking", -2000],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [x, y]);
-    await recordPushResult(t.repos, resultFor(payload), payload, "bookhash");
+    const payload = await buildPayload(t.repos, fixture, [x, y], BH);
+    await recordPushResult(t.repos, resultFor(payload), payload, BH);
 
     const m = await byId();
     expect(m.get(x)).toMatchObject({ status: "skipped", reason: "already pushed" });
@@ -390,7 +403,7 @@ describe("recordPushResult", () => {
     const m2 = await byId();
     expect(m2.get(y)?.status).toBe("changed_since_push");
     expect(m2.get(x)?.status).toBe("skipped");
-    await expect(buildPayload(t.repos, fixture, [y])).rejects.toThrow(/already pushed/);
+    await expect(buildPayload(t.repos, fixture, [y], BH)).rejects.toThrow(/already pushed/);
   });
 
   it("an edit between build and record is flagged changed_since_push", async () => {
@@ -398,7 +411,7 @@ describe("recordPushResult", () => {
       ["Electric", 4858],
       ["Checking", -4858],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [x]);
+    const payload = await buildPayload(t.repos, fixture, [x], BH);
     await t.repos.ledger.replaceTransaction(x, {
       date: "2026-06-02",
       memo: "Invented 2026-06-02",
@@ -407,7 +420,7 @@ describe("recordPushResult", () => {
         { account_id: ids.Checking, amount_cents: -4900 },
       ],
     });
-    await recordPushResult(t.repos, resultFor(payload), payload, "h");
+    await recordPushResult(t.repos, resultFor(payload), payload, BH);
     expect((await byId()).get(x)?.status).toBe("changed_since_push");
   });
 
@@ -416,10 +429,10 @@ describe("recordPushResult", () => {
       ["Electric", 100],
       ["Checking", -100],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [x]);
+    const payload = await buildPayload(t.repos, fixture, [x], BH);
     const bad = resultFor(payload);
     bad.written[0].txnGuid = "d".repeat(32);
-    await expect(recordPushResult(t.repos, bad, payload, "h")).rejects.toThrow(/does not match/);
+    await expect(recordPushResult(t.repos, bad, payload, BH)).rejects.toThrow(/does not match/);
     expect(await t.repos.gnucashPushes.pushedIds()).toEqual([]);
   });
 
@@ -432,8 +445,8 @@ describe("recordPushResult", () => {
       ],
       { source: "xlsx" },
     );
-    const payload = await buildPayload(t.repos, fixture, [x]);
-    await recordPushResult(t.repos, resultFor(payload), payload, "h");
+    const payload = await buildPayload(t.repos, fixture, [x], BH);
+    await recordPushResult(t.repos, resultFor(payload), payload, BH);
     const pt = payload.transactions[0];
     const plan = await planGnucashImport(
       t.repos,
@@ -464,8 +477,8 @@ describe("recordPushResult", () => {
       ["Electric", 4858],
       ["Checking", -4858],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [x]);
-    await recordPushResult(t.repos, resultFor(payload), payload, "h");
+    const payload = await buildPayload(t.repos, fixture, [x], BH);
+    await recordPushResult(t.repos, resultFor(payload), payload, BH);
     const pt = payload.transactions[0];
     const book: GnucashBook = {
       ...fixture,
@@ -511,7 +524,7 @@ describe("pushFromDefault", () => {
 
   it("is 30 days ago when nothing came from the import", async () => {
     vi.setSystemTime(new Date(2026, 6, 15, 12, 0, 0));
-    expect(await pushFromDefault(t.repos)).toBe("2026-06-15");
+    expect(await pushFromDefault(t.repos, BH)).toBe("2026-06-15");
   });
 
   it("is the day after the newest imported transaction, ignoring pushed ones", async () => {
@@ -535,9 +548,34 @@ describe("pushFromDefault", () => {
       ["Electric", 100],
       ["Checking", -100],
     ]);
-    const payload = await buildPayload(t.repos, fixture, [pushed]);
-    await recordPushResult(t.repos, resultFor(payload), payload, "h");
-    expect(await pushFromDefault(t.repos)).toBe("2026-03-31");
+    const payload = await buildPayload(t.repos, fixture, [pushed], "book-hash-other");
+    await recordPushResult(t.repos, resultFor(payload), payload, "book-hash-other");
+    // pushed to another book: this book has no pushes, so the import rule still applies
+    expect(await pushFromDefault(t.repos, BH)).toBe("2026-03-31");
+  });
+
+  it("is the day after the newest transaction pushed to this book", async () => {
+    await addTxn(
+      "2026-03-30",
+      [
+        ["Electric", 100],
+        ["Checking", -100],
+      ],
+      { source: "gnucash" },
+    );
+    const first = await addTxn("2026-09-01", [
+      ["Electric", 100],
+      ["Checking", -100],
+    ]);
+    const second = await addTxn("2026-08-15", [
+      ["Electric", 200],
+      ["Checking", -200],
+    ]);
+    const payload = await buildPayload(t.repos, fixture, [first, second], BH);
+    await recordPushResult(t.repos, resultFor(payload), payload, BH);
+    expect(await pushFromDefault(t.repos, BH)).toBe("2026-09-02");
+    // a book with no pushes of its own falls back to the import rule
+    expect(await pushFromDefault(t.repos, "book-hash-b")).toBe("2026-03-31");
   });
 
   it("counts a link-only import (full import) too", async () => {
@@ -549,6 +587,137 @@ describe("pushFromDefault", () => {
       "INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES (?, ?)",
       ["e".repeat(32), id],
     );
-    expect(await pushFromDefault(t.repos)).toBe("2026-05-01");
+    expect(await pushFromDefault(t.repos, BH)).toBe("2026-05-01");
+  });
+});
+
+describe("push links per book (G4) and a moved book", () => {
+  const BH_B = "book-hash-b";
+
+  async function pushOne(date = "2026-06-02") {
+    const id = await addTxn(date, [
+      ["Electric", 4858],
+      ["Checking", -4858],
+    ]);
+    const payload = await buildPayload(t.repos, fixture, [id], BH);
+    await recordPushResult(
+      t.repos,
+      { ...resultFor(payload), backupPath: "/tmp/orig.bak" },
+      payload,
+      BH,
+    );
+    return { id, payload };
+  }
+
+  it("shows a second book nothing pushed and keeps the first book's links", async () => {
+    const { id } = await pushOne();
+    const first = (await planPush(t.repos, fixture, { pushFrom: from, bookPathHash: BH })).find(
+      (c) => c.transactionId === id,
+    );
+    expect(first).toMatchObject({ status: "skipped", reason: "already pushed" });
+    // a different book that does not hold the transaction: offered again, ready
+    const other: GnucashBook = { ...fixture, transactions: [] };
+    const second = (await planPush(t.repos, other, { pushFrom: from, bookPathHash: BH_B })).find(
+      (c) => c.transactionId === id,
+    );
+    expect(second).toMatchObject({ status: "ready" });
+    expect(await t.repos.gnucashPushes.linksFor([id], BH)).toHaveLength(1);
+    expect(await t.repos.gnucashPushes.linksFor([id], BH_B)).toHaveLength(0);
+    // buildPayload for the second book accepts it; for the first it refuses
+    await expect(buildPayload(t.repos, other, [id], BH_B)).resolves.toBeTruthy();
+    await expect(buildPayload(t.repos, other, [id], BH)).rejects.toThrow(/already pushed/);
+  });
+
+  it("a moved or renamed book adopts the links: already pushed, no duplicate, old link kept", async () => {
+    const { id, payload } = await pushOne();
+    const pt = payload.transactions[0];
+    // the same book under a new path: it holds the pushed transaction by its guid
+    const moved: GnucashBook = {
+      ...fixture,
+      transactions: [
+        ...fixture.transactions,
+        {
+          txn_guid: pt.txnGuid,
+          post_date: pt.postDate.slice(0, 10),
+          num: pt.num,
+          description: pt.description,
+          currency_mnemonic: "USD",
+          splits: [],
+        },
+      ],
+    };
+    const plan = await planPush(t.repos, moved, { pushFrom: from, bookPathHash: BH_B });
+    expect(plan.find((c) => c.transactionId === id)).toMatchObject({
+      status: "skipped",
+      reason: "already pushed",
+    });
+    expect(plan.filter((c) => c.status === "ready" || c.status === "possible_duplicate")).toEqual(
+      plan.filter(
+        (c) =>
+          c.transactionId !== id && (c.status === "ready" || c.status === "possible_duplicate"),
+      ),
+    );
+    // the new hash got a link with the same guid; the old hash keeps its own
+    const adopted = await t.repos.gnucashPushes.linksFor([id], BH_B);
+    expect(adopted).toHaveLength(1);
+    expect(adopted[0].txn_guid).toBe(pt.txnGuid);
+    expect(await t.repos.gnucashPushes.linksFor([id], BH)).toHaveLength(1);
+    // a push row exists for the new hash with the copied backup path and count
+    const pushes = (await t.repos.gnucashPushes.listPushes()).filter(
+      (p) => p.book_path_hash === BH_B,
+    );
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({ backup_path: "/tmp/orig.bak", transaction_count: 1 });
+    expect(adopted[0].push_id).toBe(pushes[0].id);
+    // building a payload for the moved book refuses a second write; checking again adds nothing
+    await expect(buildPayload(t.repos, moved, [id], BH_B)).rejects.toThrow(/already pushed/);
+    await planPush(t.repos, moved, { pushFrom: from, bookPathHash: BH_B });
+    expect(await t.repos.gnucashPushes.linksFor([id], BH_B)).toHaveLength(1);
+    // G11: the adopted push is the newest pushed date for the new book
+    expect(await pushFromDefault(t.repos, BH_B)).toBe("2026-06-03");
+  });
+});
+
+describe("memo with a payee (G3)", () => {
+  it("writes the transaction memo on the splits when a payee becomes the description", async () => {
+    const payee = await t.repos.payees.insert({ name: "Invented Power Co" });
+    const id = await addTxn(
+      "2026-06-02",
+      [
+        ["Electric", 4858],
+        ["Checking", -4858],
+      ],
+      { memo: "June electric bill", payeeId: payee.id },
+    );
+    const payload = await buildPayload(t.repos, fixture, [id], BH);
+    const txn = payload.transactions[0];
+    expect(txn.description).toBe("Invented Power Co");
+    expect(txn.splits.map((s) => s.memo)).toEqual(["June electric bill", "June electric bill"]);
+    // recording the result keeps the real content hash (the write matched the payload)
+    await recordPushResult(t.repos, resultFor(payload), payload, BH);
+    const [link] = await t.repos.gnucashPushes.linksFor([id], BH);
+    expect(link.content_hash).not.toBe("changed-before-record");
+  });
+});
+
+describe("currency fraction (G5)", () => {
+  it("skips, with a reason, a currency whose fraction is not 100", async () => {
+    const yen: GnucashBook = {
+      ...fixture,
+      accounts: fixture.accounts.map((a) =>
+        a.guid === CHECKING || a.guid === ELECTRIC
+          ? { ...a, commodity_mnemonic: "JPY", commodity_fraction: 1 }
+          : a,
+      ),
+    };
+    const id = await addTxn("2026-06-02", [
+      ["Electric", 5000],
+      ["Checking", -5000],
+    ]);
+    const plan = await planPush(t.repos, yen, { pushFrom: from, bookPathHash: BH });
+    const row = plan.find((c) => c.transactionId === id);
+    expect(row?.status).toBe("skipped");
+    expect(row?.reason).toMatch(/currency JPY.*fraction of 1, not 100/);
+    await expect(buildPayload(t.repos, yen, [id], BH)).rejects.toThrow(/cannot be pushed/);
   });
 });

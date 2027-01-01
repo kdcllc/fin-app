@@ -717,7 +717,7 @@ describe("fix cycle 2: split lookup", () => {
 describe("agent loop integration", () => {
   class Scripted implements LlmProvider {
     requests: LlmChatRequest[] = [];
-    constructor(private readonly args: unknown) {}
+    constructor(private readonly args: Record<string, unknown>) {}
     async chat(req: LlmChatRequest, onEvent: (e: LlmStreamEvent) => void): Promise<LlmChatResult> {
       this.requests.push(req);
       if (this.requests.length === 1) {

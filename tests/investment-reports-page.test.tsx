@@ -186,14 +186,109 @@ describe("Investment reports page", () => {
     expect(active).toContain("investments-reports");
   });
 
-  it("does not loop renders while switching tabs", async () => {
+  it("does not loop renders while switching tabs: the reads stay at a few per visit", async () => {
     const user = userEvent.setup();
+    const balanceReads = vi.spyOn(t.repos.investmentReports, "accountBalancesAt");
     renderPage();
     for (const name of ["Net worth", "Allocation", "Performance", "Capital gains"]) {
       await user.click(screen.getByRole("tab", { name }));
     }
     await screen.findByRole("combobox", { name: "Tax year" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const settled = balanceReads.mock.calls.length;
+    // The net worth tab reads the balances once per visit and the others a few times, never once
+    // per render.
+    expect(settled).toBeGreaterThan(0);
+    expect(settled).toBeLessThanOrEqual(6);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(balanceReads.mock.calls.length).toBe(settled);
     const text = errors.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
     expect(text).not.toContain("Maximum update depth");
+  });
+
+  it("net worth: the money cells show each point's assets, liabilities and net worth", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("tab", { name: "Net worth" }));
+    const core = await netWorth(t.repos, { months: 24 });
+    const table = await screen.findByRole("table", { name: "Net worth by month" });
+    const last = core.points[core.points.length - 1];
+    const row = within(table)
+      .getAllByRole("row")
+      .find((r) => within(r).queryByText(last.date) !== null) as HTMLElement;
+    const cells = within(row)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    expect(cells[1]).toBe(formatCents(last.assets_cents));
+    expect(cells[2]).toBe(formatCents(last.liabilities_cents));
+    expect(cells[3]).toBe(formatCents(last.net_cents));
+    expect(last.assets_cents).toBeGreaterThan(0);
+  });
+
+  it("shows an error state, not an empty report, when a report cannot be read", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(t.repos.investmentReports, "accountBalancesAt").mockRejectedValue(
+      new Error("Invented balance failure"),
+    );
+    renderPage();
+    await user.click(screen.getByRole("tab", { name: "Net worth" }));
+    const alert = await screen.findByText(/Invented balance failure/);
+    expect(alert).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Net worth by month" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Export CSV" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+});
+
+describe("rateText (IR-F10)", () => {
+  it("says a rate to two decimals and adds the multiple-rates warning after it", () => {
+    expect(rateText(0.1234)).toBe("12.34%");
+    expect(rateText(0.1234, undefined, "multiple_rates_possible")).toBe(
+      "12.34% (Other rates may also fit these cash flows)",
+    );
+  });
+
+  it("maps no_sign_change and did_not_converge to plain words, never the raw code", () => {
+    const oneWay = rateText(null, "no_sign_change");
+    const stuck = rateText(null, "did_not_converge");
+    expect(oneWay).toBe("No rate: the money only went one way");
+    expect(stuck).toBe("No rate: the calculation did not settle on an answer");
+    expect(`${oneWay} ${stuck}`).not.toMatch(/_/);
+    expect(rateText(null, "did_not_converge", "multiple_rates_possible")).toContain(
+      "Other rates may also fit",
+    );
+  });
+
+  it("keeps the older reasons", () => {
+    expect(rateText(null, "under 30 days")).toBe("Under 30 days from the first flow: no rate");
+    expect(rateText(null, "no activity")).toBe("No activity in this period");
+    expect(rateText(null)).toBe("No rate");
+  });
+
+  it("the performance CSV carries the same text", () => {
+    const csv = performanceCsv(
+      {
+        period: "all",
+        start: "2024-01-01",
+        end: "2025-01-01",
+        rows: [
+          {
+            scope: "all",
+            period: "all",
+            start_value_cents: 0,
+            end_value_cents: 100,
+            net_flows_cents: 0,
+            xirr: null,
+            reason: "did_not_converge",
+            note: "multiple_rates_possible",
+          },
+        ],
+      } as unknown as Parameters<typeof performanceCsv>[0],
+      new Map(),
+    );
+    expect(csv).toContain("did not settle");
+    expect(csv).toContain("Other rates may also fit");
+    expect(csv).not.toContain("did_not_converge");
   });
 });

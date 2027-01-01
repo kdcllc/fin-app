@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { mockTaking } from "../support/typed-mock";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../../src/settings";
@@ -26,7 +27,7 @@ const reposStub = {
   },
 } as unknown as Repositories;
 const dbStub = { marker: "db" };
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos: reposStub }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos: reposStub }));
 const checkForUpdateMock = vi.fn(
   async () => ({ status: "available", version: "9.9.9" }) as unknown,
 );
@@ -177,6 +178,7 @@ function baseSettings(): AppSettings {
   return {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };

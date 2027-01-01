@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useState } from "react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -226,7 +226,7 @@ describe("Register Enter button and the imbalance text", () => {
       prefix: "New" as const,
       draft: { ...makeBlankDraft("2026-01-02"), splitView: true },
       error: null,
-      columns: { first: "Deposit", second: "Withdrawal" },
+      columns: { first: "Deposit", second: "Withdrawal", firstIsIncrease: true },
       payeeOptions: [],
       transferOptions: [],
       splitOptions: [],

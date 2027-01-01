@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { StrictMode } from "react";
+import { StrictMode } from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1685,6 +1685,32 @@ describe("GnuCash link, mapping and date-range import review", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent?.length).toBeGreaterThan(0);
     expect((await t.repos.accounts.get(other.id))?.gnucash_guid ?? null).toBeNull();
+  });
+
+  it("maps a first-time link without asking to confirm, and asks only when a link exists", async () => {
+    const u = user();
+    const VISA_GUID = "a0000000000000000000000000000004";
+    const fresh = await t.repos.accounts.insert({ name: "Fresh One", kind: "checking" });
+    const linked = await t.repos.accounts.insert({
+      name: "Linked Two",
+      kind: "checking",
+      gnucash_guid: CHECKING_GUID,
+    });
+    await renderPage();
+    await clickTab(u, "Account mapping");
+    await screen.findByRole("heading", { name: "Fin-app accounts" });
+    await u.selectOptions(
+      screen.getByRole("combobox", { name: "Mapped GnuCash account for Fresh One" }),
+      VISA_GUID,
+    );
+    await waitFor(async () => {
+      expect((await t.repos.accounts.get(fresh.id))?.gnucash_guid).toBe(VISA_GUID);
+    });
+    expect(screen.queryByText("Confirm link change")).toBeNull();
+    // true positive: clearing an existing link does ask first
+    await u.click(screen.getByRole("button", { name: "Clear link for Linked Two" }));
+    expect(await screen.findByText("Confirm link change")).toBeTruthy();
+    expect((await t.repos.accounts.get(linked.id))?.gnucash_guid).toBe(CHECKING_GUID);
   });
 
   it("maps a category through its suggestion", async () => {

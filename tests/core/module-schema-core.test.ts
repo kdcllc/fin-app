@@ -83,7 +83,7 @@ describe("schema access and install", () => {
     expect(await tableExists("lots")).toBe(true);
     expect(await t.repos.bookSettings.get("modules.investments.installed")).toBe(true);
     await installModule(t.repos, "investments");
-    expect(await t.repos.moduleSchema.version("investments")).toBe(2);
+    expect(await t.repos.moduleSchema.version("investments")).toBe(3);
   });
 
   it("stores nothing when apply fails and propagates the error", async () => {

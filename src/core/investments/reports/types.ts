@@ -3,6 +3,7 @@
  * Money is integer cents; percentages are basis points; reports never call each other.
  */
 import type { Commodity, InvestmentTaxTreatment } from "../investment-types";
+import { escapeCsvField, UTF8_BOM } from "../../csv-text";
 import type { HoldingPosition } from "../investments";
 
 /** How a holding's value was found: priced on the date, an older price, or no price (at cost). */
@@ -94,7 +95,10 @@ export interface PerformanceRow {
   net_flows_cents: number;
   /** Annualized money-weighted return as a fraction, or null when it cannot be computed. */
   xirr: number | null;
+  /** Why `xirr` is null: "no activity", "under 30 days", "no sign change" or "did_not_converge". */
   reason?: string;
+  /** "multiple_rates_possible" when the flows change sign more than once (the rate may not be unique). */
+  note?: string;
 }
 
 export interface PerformanceReport {
@@ -105,12 +109,6 @@ export interface PerformanceReport {
 export interface CsvColumn<T> {
   header: string;
   value: (row: T) => string | number;
-}
-
-const UTF8_BOM = "\uFEFF";
-
-function escapeCsvField(value: string): string {
-  return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 /** CSV text (BOM, CRLF lines): quote fields with a comma, quote or newline; double quotes. */

@@ -145,6 +145,7 @@ beforeEach(() => {
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };

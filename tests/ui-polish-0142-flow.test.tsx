@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -22,7 +22,7 @@ import { openTestDb, type TestDb } from "./support/test-db";
 let t: TestDb;
 let persistedSettings: AppSettings;
 let bookStatus: unknown = null;
-const openBookMock = vi.fn(async () => ({ db: t.db, repos: t.repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: t.db, repos: t.repos }));
 const invokeMock = vi.hoisted(() =>
   vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async () => undefined),
 );
@@ -33,7 +33,7 @@ vi.mock("../src/core", async (importOriginal) => {
 });
 vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
-  openBook: () => openBookMock(),
+  openBook: (path: string) => openBookMock(path),
 }));
 vi.mock("../src/modules/business/invoice-files", () => ({
   archiveInvoiceDocuments: vi.fn(),
@@ -174,6 +174,7 @@ beforeEach(() => {
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: true, retention: 20, intervalDays: 7, lastBackupAt: null },
   };

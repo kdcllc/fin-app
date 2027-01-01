@@ -10,6 +10,7 @@ import type {
   YearEndIncomeSummary,
 } from "./business-types";
 import { getBusiness, getCustomer } from "./businesses";
+import { escapeCsvField } from "../csv-text";
 import { ValidationError } from "../errors";
 import type { Repositories } from "../index";
 import { formatCentsDecimal } from "../report-queries";
@@ -401,15 +402,11 @@ function csvField(cell: BusinessReportCell): string {
   }
 }
 
-function escapeCsv(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
 /** RFC 4180 CSV (CRLF, no BOM; the export command adds it). Text cells are formula-guarded. */
 export function reportTableToCsv(table: BusinessReportTable): string {
   const lines = [
-    table.headers.map(escapeCsv).join(","),
-    ...table.rows.map((row) => row.cells.map((cell) => escapeCsv(csvField(cell))).join(",")),
+    table.headers.map(escapeCsvField).join(","),
+    ...table.rows.map((row) => row.cells.map((cell) => escapeCsvField(csvField(cell))).join(",")),
   ];
   return `${lines.join("\r\n")}\r\n`;
 }

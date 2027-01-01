@@ -69,7 +69,11 @@ export interface InvestmentReportsPageProps extends ModulePageProps {
 
 type Loaded<T> = { data: T | null; error: string | null };
 
-/** Loads one report; reruns when the repos or a primitive key changes. */
+/**
+ * Loads one report. The effect reruns only when `key` changes, so `key` must carry every input of
+ * `load` that can change while the page is open (tab options, dates); `repos` is fixed for the
+ * page's life and is not part of it.
+ */
 function useReport<T>(load: () => Promise<T>, key: string): Loaded<T> {
   const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({
     key: "",
@@ -89,7 +93,7 @@ function useReport<T>(load: () => Promise<T>, key: string): Loaded<T> {
     return () => {
       cancelled = true;
     };
-    // `load` is rebuilt every render; `key` carries its inputs.
+    // `load` is rebuilt every render, so it is not a dependency; `key` stands for its inputs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   // A result for an older key is not shown as the current one.
@@ -516,7 +520,7 @@ function PerformanceTab({
                     <td className="investments-num">
                       <Money cents={row.net_flows_cents} />
                     </td>
-                    <td>{rateText(row.xirr, row.reason)}</td>
+                    <td>{rateText(row.xirr, row.reason, row.note)}</td>
                   </tr>
                 ))}
               </tbody>

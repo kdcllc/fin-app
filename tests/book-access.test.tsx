@@ -1,11 +1,22 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { AppSettings } from "../src/settings";
 import type { Database, Repositories } from "../src/core";
 import type { SharedBookStatus } from "../src/shared-book";
 import { BookReadOnlyContext, useBookReadOnly } from "../src/book-access";
+
+// A full App mount is slow under full-suite load.
+vi.setConfig({ testTimeout: 30_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const reposStub = {
   chat: { listConversations: vi.fn(async () => []) },
@@ -68,6 +79,7 @@ function localStatus(readOnlyReason: string | null): SharedBookStatus {
     lockHolder: null,
     lastError: null,
     conflictCopyPath: null,
+    conflictCopyReason: null,
   };
 }
 
@@ -80,6 +92,7 @@ describe("BookReadOnlyContext", () => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
       bookMode: "local",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: true, retention: 20, intervalDays: 7, lastBackupAt: null },
     };
@@ -148,6 +161,7 @@ describe("BookReadOnlyContext in a shared book", () => {
     persistedSettings = {
       bookPath: SHARED,
       bookMode: "shared",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
     };

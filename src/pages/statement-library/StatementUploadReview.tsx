@@ -49,6 +49,7 @@ export function StatementUploadReview({
 }: StatementUploadReviewProps) {
   const pending = rows.filter((r) => r.status === "pending" || r.status === "error");
   const missingMonth = pending.some((r) => r.month === "");
+  const finished = pending.length === 0 && rows.length > 0;
   const blocked = pending.length === 0 || (missingMonth && !storeWithoutMonth);
   return (
     <section className="statement-review" aria-label="Review statements to store">
@@ -126,17 +127,20 @@ export function StatementUploadReview({
           checked={storeWithoutMonth}
           onChange={(e) => onStoreWithoutMonth(e.currentTarget.checked)}
         />
-        <Button variant="secondary" onClick={onCancel} disabled={busy}>
-          Close review
-        </Button>
-        {pending.length === 0 && rows.length > 0 ? (
+        {finished ? (
+          // Everything is stored: one way out, not two that do the same.
           <Button variant="primary" onClick={onCancel} disabled={busy}>
             Done
           </Button>
         ) : (
-          <Button variant="primary" onClick={onStore} disabled={blocked || busy} loading={busy}>
-            {`Store ${pending.length} ${pending.length === 1 ? "statement" : "statements"}`}
-          </Button>
+          <>
+            <Button variant="secondary" onClick={onCancel} disabled={busy}>
+              Close review
+            </Button>
+            <Button variant="primary" onClick={onStore} disabled={blocked || busy} loading={busy}>
+              {`Store ${pending.length} ${pending.length === 1 ? "statement" : "statements"}`}
+            </Button>
+          </>
         )}
       </div>
     </section>

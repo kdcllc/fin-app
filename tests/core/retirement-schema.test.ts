@@ -20,8 +20,10 @@ const KINDS = [
 // Invented names and amounts only.
 describe("retirement schema (migration 0037)", () => {
   let t: TestDb;
-  beforeEach(() => {
+  beforeEach(async () => {
     t = openTestDb();
+    // The legacy chain records modules at version 1; catch investments up like an open.
+    await t.db.applyModuleSchema?.("investments");
   });
   afterEach(() => t.close());
 
@@ -71,16 +73,16 @@ describe("retirement schema (migration 0037)", () => {
   });
 
   describe("seed rows", () => {
-    it("has 38 rows, an exact kind set per year, IRS urls and edited = 0", async () => {
+    it("has 39 rows, an exact kind set per year, IRS urls and edited = 0", async () => {
       const rows = await t.db.select<{
         tax_year: number;
         limit_kind: string;
         source_url: string;
         edited: number;
       }>("SELECT tax_year, limit_kind, source_url, edited FROM contribution_limits");
-      expect(rows).toHaveLength(38);
+      expect(rows).toHaveLength(39);
       for (const year of [2025, 2026, 2027]) {
-        const expected = KINDS.filter((k) => !(year === 2027 && k === "hsa_catch_up_55"));
+        const expected = KINDS;
         const got = rows
           .filter((r) => r.tax_year === year)
           .map((r) => r.limit_kind)
@@ -98,7 +100,7 @@ describe("retirement schema (migration 0037)", () => {
       expect(await amount(2026, "annual_additions")).toBe(7_200_000);
       expect(await amount(2027, "hsa_family")).toBe(900_000);
       expect(await amount(2026, "elective_catch_up_60_63")).toBe(1_125_000);
-      expect(await amount(2027, "hsa_catch_up_55")).toBeUndefined();
+      expect(await amount(2027, "hsa_catch_up_55")).toBe(100_000);
     });
   });
 
@@ -180,7 +182,7 @@ describe("retirement schema (migration 0037)", () => {
   });
 
   describe("upgrade from version 36", () => {
-    it("F4: keeps old rows, the transactions row too, and adds the new tables with 38 seeds", async () => {
+    it("F4: keeps old rows, the transactions row too, and adds the new tables with 39 seeds", async () => {
       const old = openTestDb({ upToVersion: 36 });
       try {
         const root = await old.db.select<{ id: number }>(
@@ -206,6 +208,7 @@ describe("retirement schema (migration 0037)", () => {
         expect(tablesBefore).not.toContain("contribution_limits");
 
         old.applyRemainingMigrations();
+        await old.db.applyModuleSchema?.("investments");
 
         expect(await old.db.select("SELECT * FROM splits")).toEqual(before);
         expect(await old.db.select("SELECT * FROM transactions")).toEqual(txnBefore);
@@ -217,7 +220,7 @@ describe("retirement schema (migration 0037)", () => {
         const n = await old.db.select<{ n: number }>(
           "SELECT COUNT(*) AS n FROM contribution_limits",
         );
-        expect(n[0].n).toBe(38);
+        expect(n[0].n).toBe(39);
         const tables = (
           await old.db.select<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table'")
         ).map((r) => r.name);

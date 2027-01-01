@@ -5,6 +5,7 @@
  */
 import {
   flipStatementLines,
+  payeeNameKey,
   type AccountStatement,
   type PlanLineStatus,
   type PlanSuggestion,
@@ -44,10 +45,8 @@ export interface UserDirections {
   byKey: Record<string, LineDirection>;
 }
 
-/** Payee text as names are compared: whitespace collapsed, lower case. */
-export function payeeNameKey(text: string): string {
-  return text.replace(/\s+/g, " ").trim().toLowerCase();
-}
+// One payee name key for the whole app (`core/payee-key.ts`); re-exported for the statement components.
+export { payeeNameKey };
 
 /** A line the user can still import, link or skip. */
 export function isImportable(line: { status: PlanLineStatus }): boolean {

@@ -25,6 +25,7 @@ import {
   setDepositAccounts,
   setTransactionBusiness,
   suggestDepositMatches,
+  type AccountSubtype,
   type AccountTreeNode,
   type BusinessTaxReport,
   type Repositories,
@@ -44,7 +45,7 @@ afterEach(() => t.close());
 async function account(
   name: string,
   type: "ASSET" | "LIABILITY" | "INCOME" | "EXPENSE",
-  subtype: string | null = null,
+  subtype: AccountSubtype | null = null,
 ): Promise<number> {
   const role = { ASSET: "root_asset", LIABILITY: "root_liability", INCOME: "root_income" }[
     type as "ASSET"
@@ -340,8 +341,9 @@ describe("closing a business bank account (R5)", () => {
 
     const snapshot = async () => ({
       balance: await balanceAsOf(repos.ledger, bank, "2026-12-31"),
-      rolled: (await getAccountTree(repos.ledger, { asOf: "2026-12-31", includeArchived: true }))
-        .rolled_up_balance_cents,
+      rolled: (
+        await getAccountTree(repos.ledger, { asOf: "2026-12-31", includeArchived: true })
+      ).map((node) => node.rolled_up_balance_cents),
       cash: await businessProfitLoss(repos, biz, { year: 2026, basis: "cash" }),
       accrual: await businessProfitLoss(repos, biz, { year: 2026, basis: "accrual" }),
       tax: await businessTaxReport(repos, biz, { year: 2026, basis: "cash" }),

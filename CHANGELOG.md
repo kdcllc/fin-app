@@ -3,6 +3,36 @@
 What changed in each release of fin-app, newest first.
 Each version's section becomes its GitHub release notes and the in-app update notice, so a PR that bumps the version must add its section in the same format.
 
+## [0.58.0] - 2027-01-01
+
+A stability release: it clears the open backlog of fixes from the last several releases.
+
+### Fixes that affect your numbers and data
+
+- **Investment import.** An impossible date such as February 31 is flagged before import instead of failing at the end. Taxes and load fees in OFX files now count toward cost and proceeds. Capital-gain distributions (long and short term) are imported instead of listed as skipped. An opening position dated after the sale it covers is refused with a reason.
+- **No double imports.** Two different trades with their own transaction ids are never treated as duplicates; identical rows without ids get a **Keep both** choice. Re-importing a CSV or GnuCash book that you imported with an earlier version no longer adds its rows a second time. All of a brokerage's cash from a GnuCash book now lands in one account.
+- **Investment reports.** A retirement account recorded as taxable is reported in the right section; holdings with no brokerage no longer inflate the performance rate; the cash row is kept when you filter by a parent account; investment income booked under the Investments income accounts is no longer counted as money you added. A holding with no price after a sale recorded outside fin-app no longer shows a negative value in net worth.
+- **Push to GnuCash remembers each book separately.** Linking a different GnuCash book no longer shows earlier pushes as already done, and a book you moved or renamed is recognised, so nothing is pushed twice. **Push from** now starts the day after your last push to that book. Memos are written when a transaction has a payee, and a currency with an unusual smallest unit is skipped with a reason.
+- **Statements.** Deleting an account that still has statements in its library is refused with a message. Renamed accounts keep finding their statement files. Undoing an import no longer removes a statement you had uploaded for the same file. A statement whose month can't be read is not read again on every visit, unless the file could not be opened.
+- **Bills Grid matches the Dashboard.** Every unpaid recurring bill in the year now shows in the grid, not only those due in the next two weeks, so a bill the Dashboard lists as due later this month is no longer missing. A bill due now from another year (for example a December bill due in January) is named above the grid with a button that switches to that year; the grid no longer says there is nothing due. Amounts line up under the month headings. A payment shown on the grid links to the bill it paid when a payee has two recurring bills.
+- **Settings.** Typing the default year no longer loses a digit.
+
+### Smaller improvements
+
+- **Imports page.** **Skip all possible duplicates**, reasons listed one per line, a commit bar that stays on screen, and **Commit import** turns off once the import is done. The investment review locks while it commits, handles files with several accounts, and has an **Amount excludes fees** option for CSV files.
+- **Statements panel and AI settings.** Clicking an empty month stores the file in that month; the month's files scroll into view; the grid holds at narrow widths and shows **No statements yet** when empty. The embedding model list shows only embedding models, and a saved model that is no longer installed is shown as **(not installed)**.
+- **Ask.** Clicking a suggested answer clears what you typed. Questions like "Did I pay…" no longer offer to change your book, while "Was charged $45 at the gas station, add it" does. A confirmed change can't run twice after a reload.
+- **Payees.** Names that differ only by an apostrophe, such as MAPLE'S and MAPLES, are matched as the same payee; names you saved before keep matching.
+- **Data brokers.** **Refresh catalog** updates every broker a registry row names and keeps each broker's own mailbox; the review can't be closed while changes are being applied.
+- **Accessibility.** Disabled buttons stay reachable and say why; status messages are announced; same-named accounts are told apart in pickers.
+- **Help.** New topic on importing investments; help search ignores common contractions.
+
+### Notes
+
+- This release upgrades your book once (core schema 51) and the investments module once (adds the 2027 HSA catch-up limit). Back up before you update; an older version cannot open the upgraded book.
+- WebP images attached in Ask are refused; save them as PNG or JPEG.
+- Undoing an import removes statement-library entries that the import itself created, including an ending balance you entered on them.
+
 ## [0.57.1] - 2026-12-31
 
 ### Fixes

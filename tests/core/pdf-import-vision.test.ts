@@ -471,6 +471,27 @@ describe("recheckPdfBalance", () => {
     },
   );
 
+  it("reads the sign from the gate, never from the text of a check, when there is no layout", () => {
+    const before = unbalanced("card", "60.00");
+    if (before.statement === null || before.gate === null) throw new Error("no statement");
+    const key = before.statement.lines[0].line_key;
+    const misleading = {
+      ...before,
+      layout: null,
+      gate: {
+        ...before.gate,
+        checks: before.gate.checks.map((c) =>
+          c.id === "balance_equation"
+            ? { ...c, detail: "opening 100.00 + transactions -40.00 = closing 60.00" }
+            : c,
+        ),
+      },
+    } as typeof before;
+    const after = recheckPdfBalance(misleading, flipStatementLines(before.statement, [key]));
+    expect(after.status).toBe("ok");
+    expect(eq(after)?.detail).toBe("opening 100.00 - transactions 40.00 = closing 60.00");
+  });
+
   it("says not found when a balance is not stored", () => {
     const before = unbalanced("bank", null);
     if (before.statement === null) throw new Error("no statement");

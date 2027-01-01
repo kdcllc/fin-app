@@ -1,4 +1,19 @@
 /** The name key both importers use to remember "this statement name means that payee". */
+import { normalizeText } from "./text-match";
+
+/** An apostrophe inside a word joins it: "Maple's" is the word "maples", not "maple" and "s". */
+export function joinApostrophes(value: string): string {
+  return value.replace(/([\p{L}\p{N}])['\u2018\u2019\u02BC](?=[\p{L}\p{N}])/gu, "$1");
+}
+
+/**
+ * The one key for comparing payee names: lower case, apostrophes inside words joined, other
+ * punctuation to spaces, whitespace collapsed. Manage Entities and the statement line choices
+ * both use it.
+ */
+export function payeeNameKey(name: string): string {
+  return normalizeText(joinApostrophes(name));
+}
 
 /** Words that say nothing about who the payee is. */
 export const GENERIC_WORDS = new Set(
@@ -15,12 +30,20 @@ export const GENERIC_WORDS = new Set(
  * remain or every token is generic, the full text WITH digits is the key.
  */
 export function statementNameKey(raw: string | null): string | null {
+  return keyFrom(raw, payeeNameKey);
+}
+
+/**
+ * The key the rule gave before apostrophes were joined ("Maple's" was "maple s"). Alias rows
+ * stored under it still match: lookups try `statementNameKey` first, then this. No migration.
+ */
+export function legacyStatementNameKey(raw: string | null): string | null {
+  return keyFrom(raw, normalizeText);
+}
+
+function keyFrom(raw: string | null, normalize: (s: string) => string): string | null {
   if (raw === null) return null;
-  const full = raw
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .replace(/\s+/g, " ");
+  const full = normalize(raw);
   if (full === "") return null;
   const tokens = full.split(" ").filter((t) => !/\d/.test(t));
   const letters = tokens.join("").replace(/[^\p{L}]/gu, "").length;

@@ -131,6 +131,13 @@ function checkBytes(name: string, bytes: Uint8Array, limit: number): void {
   }
 }
 
+/** RIFF....WEBP: the container signature of a WebP file. */
+function isWebp(bytes: Uint8Array): boolean {
+  const at = (i: number, text: string): boolean =>
+    [...text].every((ch, k) => bytes[i + k] === ch.charCodeAt(0));
+  return bytes.length >= 12 && at(0, "RIFF") && at(8, "WEBP");
+}
+
 function toBase64(bytes: Uint8Array): string {
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -302,7 +309,13 @@ export async function readAskFile(
       }
       const bytes = await deps.readBytes(path);
       checkBytes(name, bytes, MAX_BYTES);
-      // The Rust chat command forwards `images` strings to Ollama unchanged, so non-PNG works.
+      // The chat command forwards the bytes unchanged and vision models read PNG and JPEG only, so
+      // a WebP (by its extension or by its content) is refused with the way out.
+      if (ext === "webp" || isWebp(bytes)) {
+        return fail(
+          `${name} is a WebP image, which the image model cannot read. Save it as PNG or JPEG and attach that.`,
+        );
+      }
       return {
         ok: true,
         attachment: makeAttachment(name, { kind: "image", images: [toBase64(bytes)] }),

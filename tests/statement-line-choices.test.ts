@@ -5,6 +5,7 @@ import {
   applyToSimilar,
   carryOver,
   directionsFor,
+  payeeNameKey,
   pairLines,
   setByUser,
   similarLines,
@@ -234,5 +235,13 @@ describe("similar lines", () => {
     expect(similarLines(lines, skipped, "b")).toEqual([]);
     const set = { x: setByUser(C(), "payee", { payee: "Mine" }), y: C() };
     expect(similarLines([line("x", null), line("y", null)], set, "x")).toEqual([]);
+  });
+});
+
+describe("payeeNameKey (IMP-B53)", () => {
+  it("is the one shared key: an apostrophe inside a word joins it, punctuation is a space", () => {
+    expect(payeeNameKey("Maple's")).toBe(payeeNameKey("MAPLES"));
+    expect(payeeNameKey("  Fern   Cafe #4 ")).toBe(payeeNameKey("fern cafe 4"));
+    expect(payeeNameKey("Moss-Market")).toBe(payeeNameKey("moss market"));
   });
 });

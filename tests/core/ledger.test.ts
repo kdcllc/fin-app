@@ -714,6 +714,29 @@ describe("account management", () => {
     expect(await ledger.updateAccount(55555, { name: "x" })).toBeNull();
   });
 
+  it("refuses to delete an account that still has statement library rows, naming statements", async () => {
+    const lonely = await ledger.insertAccount({
+      name: "Lonely",
+      type: "ASSET",
+      subtype: "bank",
+      parent_id: rootAsset.id,
+    });
+    await t.repos.statementLibrary.add({
+      accountId: lonely.id,
+      archivedPath: "/book/statements/Lonely/2025/x.pdf",
+      sha256: "a".repeat(64),
+      originalName: "x.pdf",
+      source: "upload",
+    });
+    await expect(ledger.deleteAccount(lonely.id)).rejects.toThrow(/statement file/);
+    await expect(ledger.deleteAccount(lonely.id)).rejects.toBeInstanceOf(EntityInUseError);
+    expect(await ledger.getAccount(lonely.id)).not.toBeNull();
+    expect(await t.repos.statementLibrary.listAll()).toHaveLength(1);
+    // Removing the library row frees the account again.
+    await t.repos.statementLibrary.remove((await t.repos.statementLibrary.listAll())[0].id);
+    expect(await ledger.deleteAccount(lonely.id)).toBe(true);
+  });
+
   it("deletes only unreferenced accounts", async () => {
     await postTransaction(ledger, pay("2025-01-01", 100));
     await expect(ledger.deleteAccount(groceries.id)).rejects.toBeInstanceOf(EntityInUseError);

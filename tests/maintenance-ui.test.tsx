@@ -257,6 +257,7 @@ describe("Spinner and the reading status (llm-deferred F48 / F49)", () => {
     return render(
       <StatementOverview
         fileName="sample.pdf"
+        changeDisabled={false}
         lineCount={null}
         period={null}
         openingCents={null}

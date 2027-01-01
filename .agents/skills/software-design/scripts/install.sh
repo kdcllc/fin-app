@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # install.sh [--profile lean|strict] [--stack S] [--hooks claude,cursor,copilot,git] [--dry-run]
 #            [--allow-absolute] [root]
-# Idempotent installer (contract sections 8-9). Never edits an existing file: it prints
-# `merge: <path>` plus the snippet instead. Silent when everything is already installed.
+# Idempotent installer (contract sections 8-9). It creates missing files, prints `merge: <path>`
+# plus the snippet for an existing file whose rendered content differs, appends the
+# `design/.preflight-*` line to .gitignore, and writes design/profile.json only when absent.
+# Silent when everything is already installed.
 # Bash 3.2-compatible, POSIX tools only.
 set -u
 
@@ -18,12 +20,14 @@ need() { # option value-count next-arg: the option's value must exist and not lo
 while [ $# -gt 0 ]; do
   case "$1" in
     --profile) need "$1" $# "${2:-}"; profile="$2"; shift ;;
-    --stack) need "$1" $# "${2:-}"; stacks="$stacks $(printf '%s' "$2" | tr ',' ' ')"; shift ;;
+    --stack) need "$1" $# "${2:-}"
+      case "$2" in ,* | *, | *,,*) die "bad stack: $2" ;; esac
+      stacks="$stacks $(printf '%s' "$2" | tr ',' ' ')"; shift ;;
     --hooks) need "$1" $# "${2:-}"; hooks="$2"; shift ;;
     --dry-run) dry=1 ;;
     --allow-absolute) allow_abs=1 ;;
     -*) die "unknown option: $1" ;;
-    *) root="$1" ;;
+    *) [ -z "$root" ] || die "usage: install.sh [options] [root] (got more than one root)"; root="$1" ;;
   esac
   shift
 done
@@ -72,11 +76,16 @@ install_file() {
   rm -f "$tmp"
 }
 
-[ "$dry" = 1 ] || "$HERE/detect.sh" --write "$root" >/dev/null 2>&1
+newprof="$("$HERE/detect.sh" "$root" 2>/dev/null)"
+prof="$root/design/profile.json"
 
 # Stack templates: assets/templates/<stack>/** -> same relative path in the repo.
 if [ -z "$stacks" ]; then
-  stacks="$(sed -n 's/.*"stacks":\[\([^]]*\)\].*/\1/p' "$root/design/profile.json" 2>/dev/null | tr -d '"' | tr ',' ' ')"
+  if [ -e "$prof" ]; then
+    stacks="$(sed -n 's/.*"stacks":\[\([^]]*\)\].*/\1/p' "$prof" 2>/dev/null | tr -d '"' | tr ',' ' ')"
+  else
+    stacks="$(printf '%s' "$newprof" | sed -n 's/.*"stacks":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')"
+  fi
 fi
 for s in $stacks; do
   [ -d "$TPL/$s" ] || continue
@@ -96,15 +105,49 @@ for n in lefthook.yml lefthook.yaml .lefthook.yml .lefthook.yaml lefthook.toml .
   .config/lefthook.yml .config/lefthook.yaml .config/lefthook.toml .config/lefthook.json .config/lefthook.jsonc; do
   if [ -e "$root/$n" ]; then lt="$n"; break; fi
 done
+case "$lt" in
+  *.toml) lt_ext=toml ;;
+  *.json | *.jsonc) lt_ext=json ;;
+  *) lt_ext=yml ;;
+esac
 for h in $(echo "$hooks" | tr ',' ' '); do
   case "$h" in
     claude) install_file "$(variant claude-settings json)" ".claude/settings.json" "$PROJ" ;;
     cursor) install_file "$(variant cursor-hooks json)" ".cursor/hooks.json" "" ;;
     copilot) install_file "$(variant copilot-hooks json)" ".github/hooks/software-design.json" "" ;;
-    git) install_file "$(variant lefthook yml)" "$lt" "" ;;
+    git) install_file "$(variant lefthook "$lt_ext")" "$lt" "" ;;
     *) die "unknown hook target: $h" ;;
   esac
 done
+
+# An existing biome config is never edited; say what it lacks. The template copy already has it.
+for f in biome.json biome.jsonc; do
+  if [ -f "$root/$f" ] && ! grep -qF '!!**/.agents' "$root/$f"; then
+    echo "software-design: add \"!!**/.agents\" to files.includes in $f"
+  fi
+done
+
+# design/profile.json: created when absent; an existing file is never rewritten.
+# detected after the templates exist, so a rerun sees the same state and stays silent
+newprof="$("$HERE/detect.sh" "$root" 2>/dev/null)"
+if [ ! -e "$prof" ]; then
+  if [ "$dry" = 1 ]; then echo "would create: design/profile.json"
+  elif [ -n "$newprof" ] && mkdir -p "$root/design" && printf '%s\n' "$newprof" >"$prof"; then
+    echo "created: design/profile.json"
+  fi
+elif [ -n "$newprof" ] && ! printf '%s\n' "$newprof" | cmp -s - "$prof"; then
+  echo "merge: design/profile.json"
+  printf '%s\n' "$newprof"
+fi
+
+# design/layout.txt: written from `layout.sh detect` when absent; an existing file is the user's.
+if [ ! -e "$root/design/layout.txt" ] && [ -f "$HERE/layout.sh" ]; then
+  newlayout="$(bash "$HERE/layout.sh" detect "$root" 2>/dev/null)"
+  if [ "$dry" = 1 ]; then echo "would create: design/layout.txt"
+  elif [ -n "$newlayout" ] && mkdir -p "$root/design" && printf '%s\n' "$newlayout" >"$root/design/layout.txt"; then
+    echo "created: design/layout.txt"
+  fi
+fi
 
 # ADR from the template only when design/adr/ is empty.
 if [ -z "$(ls -A "$root/design/adr" 2>/dev/null)" ]; then

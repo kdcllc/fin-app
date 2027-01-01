@@ -218,12 +218,19 @@ export function AiSettingsSection({ repos: reposProp }: AiSettingsSectionProps =
     [localModels],
   );
   const reachable = status?.reachable === true;
+  // Installed-model lists are only trusted once the server answered; until then nothing is "missing".
+  const modelsKnown = reachable && !probing && modelsError === null;
   const clarifyMissing =
-    clarifyModel !== null &&
-    reachable &&
-    !probing &&
-    modelsError === null &&
-    !clarifyChoices.some((m) => m.name === clarifyModel);
+    clarifyModel !== null && modelsKnown && !clarifyChoices.some((m) => m.name === clarifyModel);
+  const embedChoices = useMemo(
+    () => localModels.filter((m) => m.capabilities.includes("embedding")),
+    [localModels],
+  );
+  /** A saved model that the current list no longer offers is still shown, so the select never lies. */
+  const askSavedMissing =
+    settings.primaryModel !== null && !toolModels.some((m) => m.name === settings.primaryModel);
+  const statementsSavedMissing =
+    statementsModel !== null && !localModels.some((m) => m.name === statementsModel);
   const localOnly = status?.localOnly ?? "unknown";
   const firstCandidate = recommendation?.candidates[0] ?? "qwen3.5:9b";
 
@@ -248,12 +255,13 @@ export function AiSettingsSection({ repos: reposProp }: AiSettingsSectionProps =
     }
   }
 
-  const libraryBlock: string | null =
-    repos === null || repos === undefined
-      ? "Open a book to add or index statements."
-      : savedEmbed === null
-        ? "Choose an embed model and save first."
-        : null;
+  const noBook = repos === null || repos === undefined;
+  // Adding imported statements needs a book only; indexing also needs a saved embed model.
+  const libraryBlock: string | null = noBook
+    ? "Open a book to add or index statements."
+    : savedEmbed === null
+      ? "Choose an embed model and save first."
+      : null;
 
   async function handleBackfill() {
     if (repos === null || repos === undefined) return;
@@ -404,6 +412,13 @@ export function AiSettingsSection({ repos: reposProp }: AiSettingsSectionProps =
               }}
             >
               {selectedModel === null && <option value="">(none)</option>}
+              {askSavedMissing && settings.primaryModel !== null && (
+                <option value={settings.primaryModel}>
+                  {modelsKnown
+                    ? `${settings.primaryModel} (${localModels.some((m) => m.name === settings.primaryModel) ? "not tool-capable" : "not installed"})`
+                    : settings.primaryModel}
+                </option>
+              )}
               {toolModels.map((m) => {
                 const detail = [m.parameterSize, m.quantization].filter(Boolean).join(", ");
                 const rec =
@@ -434,6 +449,11 @@ export function AiSettingsSection({ repos: reposProp }: AiSettingsSectionProps =
             }}
           >
             <option value="">Same as Ask model</option>
+            {statementsSavedMissing && statementsModel !== null && (
+              <option value={statementsModel}>
+                {modelsKnown ? `${statementsModel} (not installed)` : statementsModel}
+              </option>
+            )}
             {localModels.map((m) => (
               <option key={m.name} value={m.name}>
                 {m.name}
@@ -486,12 +506,14 @@ export function AiSettingsSection({ repos: reposProp }: AiSettingsSectionProps =
           >
             <option value="">Off</option>
             {settings.embedModel != null &&
-              !localModels.some((m) => m.name === settings.embedModel) && (
-                <option
-                  value={settings.embedModel}
-                >{`${settings.embedModel} (not installed)`}</option>
+              !embedChoices.some((m) => m.name === settings.embedModel) && (
+                <option value={settings.embedModel}>
+                  {localModels.some((m) => m.name === settings.embedModel)
+                    ? `${settings.embedModel} (not an embedding model)`
+                    : `${settings.embedModel} (not installed)`}
+                </option>
               )}
-            {localModels.map((m) => (
+            {embedChoices.map((m) => (
               <option key={m.name} value={m.name}>
                 {m.name}
               </option>
@@ -507,15 +529,15 @@ export function AiSettingsSection({ repos: reposProp }: AiSettingsSectionProps =
         <h3 className="ai-subheading">Statement library</h3>
         <div className="ai-actions">
           <Button
-            disabled={libraryBlock !== null || libraryBusy}
-            aria-describedby="ai-library-reason"
+            disabled={noBook || libraryBusy}
+            aria-describedby={noBook ? "ai-library-reason" : undefined}
             onClick={() => void handleBackfill()}
           >
             Add imported statements
           </Button>
           <Button
             disabled={libraryBlock !== null || libraryBusy}
-            aria-describedby="ai-library-reason"
+            aria-describedby={libraryBlock !== null ? "ai-library-reason" : undefined}
             onClick={() => void handleIndex()}
           >
             Index statements

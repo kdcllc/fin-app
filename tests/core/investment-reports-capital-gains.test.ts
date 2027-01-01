@@ -144,16 +144,87 @@ describe("capitalGainsCsv", () => {
     expect(csv).toBe(
       "\uFEFF" +
         [
-          "Description (a),Date acquired (b),Date sold (c),Proceeds (d),Cost (e),Gain or loss (h),Term",
-          "5 AAA,2025-03-01,2025-06-01,1000.00,750.00,250.00,short",
-          "2 Invented one-ounce round,2025-02-01,2025-08-01,90.00,60.00,30.00,short",
-          "10 AAA,2024-01-10,2025-06-01,2000.00,1000.00,1000.00,long",
-          "5 BBB,2025-01-05,2025-09-01,600.00,250.00,350.00,retirement",
-          "Total short-term,,,1090.00,810.00,280.00,short",
-          "Total long-term,,,2000.00,1000.00,1000.00,long",
-          "Total retirement,,,600.00,250.00,350.00,retirement",
+          "Description (a),Date acquired (b),Date sold (c),Proceeds (d),Cost (e),Gain or loss (h),Term (short or long),Section (taxable or retirement)",
+          "5 AAA,2025-03-01,2025-06-01,1000.00,750.00,250.00,short,taxable",
+          "2 Invented one-ounce round,2025-02-01,2025-08-01,90.00,60.00,30.00,short,taxable",
+          "10 AAA,2024-01-10,2025-06-01,2000.00,1000.00,1000.00,long,taxable",
+          "5 BBB,2025-01-05,2025-09-01,600.00,250.00,350.00,short,retirement",
+          "Total short-term,,,1090.00,810.00,280.00,short,taxable",
+          "Total long-term,,,2000.00,1000.00,1000.00,long,taxable",
+          "Total retirement,,,600.00,250.00,350.00,,retirement",
           "",
         ].join("\r\n"),
     );
+  });
+});
+
+describe("capitalGains classification and dates", () => {
+  it("uses the stored tax treatment, not the kind (IR-F15)", async () => {
+    t = openTestDb({ newBook: true, modules: ["investments"] });
+    const k = await createBrokerageAccount(t.repos, {
+      name: "Sample Odd 401k",
+      kind: "retirement",
+      retirementType: "401k",
+      taxTreatment: "taxable",
+    });
+    const c = await t.repos.commodities.create({ kind: "stock", name: "CCC Inc", symbol: "CCC" });
+    const h = await addHolding(t.repos, k.account.id, c.id);
+    await recordBuy(t.repos, {
+      holdingAccountId: h.id,
+      date: "2025-01-05",
+      quantity: 10 * SH,
+      costCents: 50_000,
+    });
+    await recordSell(t.repos, {
+      holdingAccountId: h.id,
+      date: "2025-09-01",
+      quantity: 5 * SH,
+      proceedsCents: 60_000,
+    });
+    const r = await capitalGains(t.repos, { taxYear: 2025 });
+    // The sale posts to Short-term (taxable account), so the report agrees.
+    expect(await postings("Short-term", "2025")).toBe(35_000);
+    expect(r.rows.map((x) => x.retirement)).toEqual([false]);
+    expect(r.totals).toEqual({ short_cents: 35_000, long_cents: 0, retirement_cents: 0 });
+  });
+
+  it("keeps short or long term for retirement rows in the CSV (IR-F4)", async () => {
+    await seed();
+    const lines = capitalGainsCsv(await capitalGains(t.repos, { taxYear: 2025 })).split("\r\n");
+    expect(lines[0]).toContain("Term (short or long),Section (taxable or retirement)");
+    expect(lines).toContain("5 BBB,2025-01-05,2025-09-01,600.00,250.00,350.00,short,retirement");
+  });
+
+  it("splits tax years at Dec 31 and Jan 1 (IR-F6)", async () => {
+    t = openTestDb({ newBook: true, modules: ["investments"] });
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const c = await t.repos.commodities.create({ kind: "stock", name: "DDD Inc", symbol: "DDD" });
+    const h = await addHolding(t.repos, b.account.id, c.id);
+    await recordBuy(t.repos, {
+      holdingAccountId: h.id,
+      date: "2024-01-05",
+      quantity: 10 * SH,
+      costCents: 50_000,
+    });
+    for (const [date, proceeds] of [
+      ["2025-12-31", 6_000],
+      ["2026-01-01", 7_000],
+    ] as const) {
+      await recordSell(t.repos, {
+        holdingAccountId: h.id,
+        date,
+        quantity: 1 * SH,
+        proceedsCents: proceeds,
+      });
+    }
+    expect((await capitalGains(t.repos, { taxYear: 2025 })).rows.map((x) => x.sold)).toEqual([
+      "2025-12-31",
+    ]);
+    expect((await capitalGains(t.repos, { taxYear: 2026 })).rows.map((x) => x.sold)).toEqual([
+      "2026-01-01",
+    ]);
   });
 });

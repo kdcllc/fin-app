@@ -6,7 +6,7 @@ const ids = (q: string, limit?: number) => searchHelp(q, limit).map((t) => t.id)
 describe("help library", () => {
   it("has one topic per id, in section order", () => {
     expect(HELP_TOPICS.map((t) => t.id)).toEqual([...HELP_TOPIC_IDS]);
-    expect(HELP_TOPICS).toHaveLength(33);
+    expect(HELP_TOPICS).toHaveLength(34);
     expect(helpTopic("register").title).toBe("The register");
     const order = ["Start", "Import", "Books", "Business", "Ask"];
     const seq = HELP_TOPICS.map((t) => order.indexOf(t.section));
@@ -46,6 +46,36 @@ describe("searchHelp", () => {
   it("requires every word and ignores common words", () => {
     expect(ids("how do I import a pdf")[0]).toBe("import-statement-pdf");
     expect(ids("import pdf")).toEqual(ids("how do i import a pdf"));
+  });
+
+  it("HELP-B8: contractions typed without an apostrophe are common words too", () => {
+    for (const word of [
+      "wont",
+      "wouldnt",
+      "couldnt",
+      "shouldnt",
+      "youre",
+      "youve",
+      "werent",
+      "wasnt",
+      "arent",
+      "hasnt",
+      "havent",
+    ]) {
+      expect(ids(`${word} import pdf`), word).toEqual(ids("import pdf"));
+      // With the apostrophe the same word was already ignored.
+    }
+    expect(ids("it wont import my pdf")[0]).toBe("import-statement-pdf");
+    expect(ids("it won't import my pdf")).toEqual(ids("it wont import my pdf"));
+  });
+
+  it("E20: the investments import has its own topic, found by its words", () => {
+    const topic = helpTopic("import-investments");
+    expect(topic.title).toBe("Import investments from a brokerage");
+    expect(topic.related).toContain("investments");
+    expect(ids("keep both duplicate brokerage")[0]).toBe("import-investments");
+    expect(ids("amount excludes fees")).toContain("import-investments");
+    expect(helpTopic("investments").related).toContain("import-investments");
   });
 
   it("keeps common words when nothing else is left", () => {

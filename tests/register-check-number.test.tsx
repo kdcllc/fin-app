@@ -4,7 +4,6 @@
  * and edit rows, sortable by number, and kept when a transaction is edited elsewhere.
  * All data is invented; the database is a temp book.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

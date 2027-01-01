@@ -26,6 +26,7 @@ import type {
   GnucashSkippedItem,
 } from "./gnucash-types";
 import type { Repositories } from "./index";
+import { bookCurrencyOf } from "./import-detect";
 import { normalizePayeeLabel } from "./payee-normalization";
 import type {
   GnucashBookImportInput,
@@ -168,6 +169,75 @@ const INVESTMENT_ACCOUNT_TYPES: ReadonlySet<string> = new Set(["STOCK", "MUTUAL"
 const INVESTMENT_SKIP_REASON =
   "investment account — import it from the Import page with Investments (needs the Investments module)";
 
+/** Core text only: the Investments module is not imported here. */
+const BROKERAGE_CASH_SKIP_REASON =
+  "brokerage cash — import it from the Import page with Investments so all of the brokerage's cash lands in one account";
+
+/** Account types whose splits are brokerage cash (the cash child or the brokerage parent itself). */
+const CASH_TYPES: ReadonlySet<string> = new Set(["BANK", "CASH", "ASSET"]);
+
+/**
+ * Brokerage parent guids: the parent of every STOCK or MUTUAL account, when that parent is not a
+ * top-level category of the book.
+ */
+export function brokerageParents(book: GnucashBook): Set<string> {
+  const accounts = new Map(book.accounts.map((account) => [account.guid, account]));
+  const parents = new Set<string>();
+  for (const account of book.accounts) {
+    if (!isInvestmentAccount(account) || account.parent_guid === null) continue;
+    const parent = accounts.get(account.parent_guid);
+    // A top-level category such as "Assets" is not a brokerage: its other children are the
+    // user's ordinary accounts, not brokerage cash.
+    if (
+      parent !== undefined &&
+      parent.account_type !== "ROOT" &&
+      parent.parent_guid !== null &&
+      parent.parent_guid !== book.root_guid
+    ) {
+      parents.add(parent.guid);
+    }
+  }
+  return parents;
+}
+
+/** The brokerage parent an account's cash belongs to, or null (not a brokerage cash account). */
+export function cashParentOf(
+  account: GnucashBookAccount | undefined,
+  parents: ReadonlySet<string>,
+): string | null {
+  if (account === undefined || !CASH_TYPES.has(account.account_type)) return null;
+  if (parents.has(account.guid)) return account.guid;
+  return account.parent_guid !== null && parents.has(account.parent_guid)
+    ? account.parent_guid
+    : null;
+}
+
+/**
+ * Transactions with no stock or fund split that move the cash of a brokerage (its parent account
+ * or a cash child): txn guid to the brokerage parent guid. The investments review stages these
+ * as cash lines; the full import skips them, so every such transaction is handled once.
+ */
+export function brokerageCashTransactions(book: GnucashBook): Map<string, string> {
+  const accounts = new Map(book.accounts.map((account) => [account.guid, account]));
+  const parents = brokerageParents(book);
+  const found = new Map<string, string>();
+  if (parents.size === 0) return found;
+  for (const txn of book.transactions) {
+    if (txn.splits.some((split) => isInvestmentAccount(accounts.get(split.account_guid)))) continue;
+    const owners = new Set<string>();
+    for (const split of txn.splits) {
+      const owner = cashParentOf(accounts.get(split.account_guid), parents);
+      if (owner !== null) owners.add(owner);
+    }
+    if (owners.size > 0) found.set(txn.txn_guid, [...owners].sort()[0]);
+  }
+  return found;
+}
+
+function isInvestmentAccount(account: GnucashBookAccount | undefined): boolean {
+  return account !== undefined && INVESTMENT_ACCOUNT_TYPES.has(account.account_type);
+}
+
 /** GnuCash account type -> ledger type/subtype (R1). */
 const LEDGER_TYPE_MAP: Record<string, { type: AccountType; subtype: AccountSubtype | null }> = {
   BANK: { type: "ASSET", subtype: "bank" },
@@ -266,19 +336,6 @@ function splitMemo(action: string, memo: string): string | null {
   return composed === "" ? null : composed;
 }
 
-function bookCurrencyOf(accounts: GnucashBookAccount[]): string | null {
-  const counts = new Map<string, number>();
-  for (const account of accounts) {
-    if (account.commodity_namespace !== "CURRENCY") continue;
-    counts.set(account.commodity_mnemonic, (counts.get(account.commodity_mnemonic) ?? 0) + 1);
-  }
-  let best: string | null = null;
-  for (const [mnemonic, count] of [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (best === null || count > (counts.get(best) ?? 0)) best = mnemonic;
-  }
-  return best;
-}
-
 function newAccountPlan(account: GnucashBookAccount): FullImportAccountPlan {
   return {
     guid: account.guid,
@@ -361,6 +418,7 @@ export async function planFullGnucashImport(
 
   // --- Accounts: skip / reuse / map ----------------------------------------
   const bookCurrency = bookCurrencyOf(bookAccounts);
+  const brokerageCash = brokerageCashTransactions(book);
   const plans = new Map<string, FullImportAccountPlan>();
   const sourceByGuid = new Map(book.accounts.map((account) => [account.guid, account]));
   const matchEligible: GnucashBookAccount[] = [];
@@ -602,6 +660,9 @@ export async function planFullGnucashImport(
   }
 
   function notImportedReason(txn: GnucashBookTransaction): string | null {
+    // Cash-only brokerage transactions are staged by the investments review with the trade
+    // cash, so all of a brokerage's cash lands in one account (never imported twice).
+    if (brokerageCash.has(txn.txn_guid)) return BROKERAGE_CASH_SKIP_REASON;
     for (const split of txn.splits) {
       const plan = plans.get(split.account_guid);
       if (plan !== undefined && plan.action === "skip") {
@@ -697,7 +758,9 @@ export async function planFullGnucashImport(
     });
   }
   const priceCount = book.prices?.length ?? 0;
-  if (priceCount > 0 && !book.skipped.some((item) => item.kind === "price")) {
+  // `book.prices` holds the valid rows only; malformed rows arrive as skipped "price" items and
+  // are listed one by one above, so the count of valid prices is always reported too.
+  if (priceCount > 0) {
     notImported.push({
       kind: "price",
       guid: null,

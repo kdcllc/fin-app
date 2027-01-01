@@ -19,6 +19,14 @@ export class StatementLibraryError extends Error {
   }
 }
 
+/** `setMonth`/`setEndingBalance`/`setMonthGuessFailed` on an id that does not exist. */
+export class StatementFileNotFoundError extends StatementLibraryError {
+  constructor(id: number) {
+    super(`Statement file ${id} was not found.`);
+    this.name = "StatementFileNotFoundError";
+  }
+}
+
 const MONTH_SHAPE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /** True for a `YYYY-MM` month (month 01-12). */
@@ -175,6 +183,11 @@ export function guessMonthFromFileName(fileName: string): string | null {
  * Guesses a statement's month. The text of the first pages wins (a period's END month, then a
  * closing, ending or statement date), then the file name (`YYYY-MM`, `YYYY_MM`, month name and
  * year); otherwise `{ month: null, basis: "none" }`.
+ *
+ * Text rules, in order: (1) a date range "A - B" gives B's month; (2) a date within 60 characters
+ * after a keyword (closing date, statement period, ending balance, as of, ...); (3) a "Month YYYY"
+ * within 40 characters of the word "statement" (before or after it); (4) fallback: when every
+ * date of the first pages falls in one month, that month, and otherwise no text guess.
  */
 export function guessStatementMonth(pageTexts: string[], fileName: string): MonthGuess {
   const fromText = guessFromText(pageTexts);
@@ -320,14 +333,60 @@ export function buildMonthGrid(files: StatementFile[], years: number[]): Stateme
 }
 
 /**
- * Years from the oldest dated file to `currentYear`, ascending (a dated file after
- * `currentYear` extends the range to its year). Only `currentYear` when no file is dated.
+ * Years from the oldest dated file to `currentYear`, ascending; always includes `currentYear`
+ * (a dated file after it extends the range to its year). Only `currentYear` when none is dated.
  */
 export function statementYearRange(files: StatementFile[], currentYear: number): number[] {
   const years = files
     .map((f) => (f.periodMonth === null ? null : Number(f.periodMonth.slice(0, 4))))
     .filter((y): y is number => y !== null && Number.isInteger(y));
-  const first = years.length === 0 ? currentYear : Math.min(...years);
-  const last = years.length === 0 ? currentYear : Math.max(currentYear, ...years);
+  const first = Math.min(currentYear, ...years);
+  const last = Math.max(currentYear, ...years);
   return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+}
+
+// ---- embedding model key and prefixes ----
+
+const NOMIC_FAMILY = /^nomic-embed-text/i;
+const PREFIXED_SUFFIX = "|prefixed";
+
+/**
+ * The model key chunks are stored and matched under. nomic-embed-text models need
+ * `search_document: ` / `search_query: ` prefixes, so their key differs from the plain name:
+ * chunks embedded without prefixes no longer match and are flagged for a rebuild.
+ */
+export function statementEmbedKey(model: string): string {
+  return NOMIC_FAMILY.test(model.trim()) ? `${model}${PREFIXED_SUFFIX}` : model;
+}
+
+/** Adds the model family's prefix to text about to be embedded (only nomic-embed-text). */
+export function withEmbedPrefix(model: string, kind: "query" | "document", text: string): string {
+  return NOMIC_FAMILY.test(model.trim()) ? `search_${kind}: ${text}` : text;
+}
+
+// ---- archive folders ----
+
+/** Mirrors Rust `sanitize_component` (src-tauri/src/import_archive.rs) for an archive folder. */
+export function archiveFolderName(label: string): string {
+  const replaced = label.replace(/[^A-Za-z0-9 ._-]/gu, "_");
+  const trimmed = replaced.replace(/^[ .]+|[ .]+$/g, "");
+  return trimmed === "" ? "Unassigned" : trimmed;
+}
+
+/** The account folder of `<...>/statements/<account>/<YYYY>/<file>`, or null for another shape. */
+export function archiveFolderOf(path: string): string | null {
+  const parts = path.split(/[\\/]/);
+  if (parts.length < 4) return null;
+  const [folder, year] = [parts[parts.length - 3], parts[parts.length - 2]];
+  if (parts[parts.length - 4] !== "statements" || !/^\d{4}$/.test(year)) return null;
+  return folder === "" ? null : folder;
+}
+
+/**
+ * Keyword pre-filter query for the FTS5 index: the distinct words (2+ characters) of `query`,
+ * quoted and joined with OR; null when there is none.
+ */
+export function ftsQueryFor(query: string): string | null {
+  const words = [...new Set((query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).slice(0, 24))];
+  return words.length === 0 ? null : words.map((w) => `"${w}"`).join(" OR ");
 }

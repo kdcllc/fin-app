@@ -85,6 +85,9 @@ function hash(text: string): string {
 }
 
 beforeEach(() => {
+  // The fixtures date receipts in 2026 and the tab opens on the current year; pin only the Date
+  // (timers stay real) so the suite does not depend on the year it runs in.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 5, 15, 12) });
   t = openTestDb();
   pages = PAGES;
   customPage = null;
@@ -161,6 +164,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   t.close();
+  vi.useRealTimers();
 });
 
 describe("addReceiptScanParts", () => {
@@ -565,7 +569,7 @@ describe("receipt file names follow the receipt", () => {
     const single = (await readReceiptScan("/fixtures/one.pdf"))!;
     const [result] = await addReceiptScanParts(t.repos, single, [{ first: 1, last: 1 }], null);
     expect(archived[0].targetName).toBe("2026-04-02 Blue Heron Cafe.pdf");
-    expect(result.receipt.payee_name).toBe("Blue Heron Cafe");
+    expect(result.receipt).toMatchObject({ payee_name: "Blue Heron Cafe" });
   });
 
   it("renames and moves the file to match the receipt, and records the new path", async () => {

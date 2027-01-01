@@ -85,7 +85,7 @@ import {
   type Readiness,
   type ToolCallView,
 } from "./chat/chat-view";
-import { nextTurnId, recallChat, rememberChat } from "./chat-session";
+import { forgetChat, nextTurnId, recallChat, rememberChat } from "./chat-session";
 
 const SETUP_NOTICE =
   "The assistant needs a local Ollama model. Open Settings → AI assistant to set it up.";
@@ -244,11 +244,26 @@ export function ChatPage({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // A closed Ask page stops its turn: nobody is watching it, and it must not keep running
+      // beside the turn of a page opened later.
+      clarifyAbortRef.current?.abort();
+      const id = activeRequestRef.current;
+      const deps = depsRef.current;
+      if (id !== null && deps !== null) void cancelAgentTurn(deps, id);
     };
   }, []);
 
+  // The remembered draft and chat belong to one book: when the page is handed another book's
+  // repositories, what it holds is dropped instead of being filed under the new book.
+  const memoryReposRef = useRef(repos);
+
   // Remember the conversation, draft and whether a turn is running (read when the tab reopens).
   useEffect(() => {
+    if (memoryReposRef.current !== repos) {
+      memoryReposRef.current = repos;
+      forgetChat();
+      return;
+    }
     rememberChat(repos, {
       conversationId: activeId,
       draft: asking === null ? input : joinDraft(asking.text, input), // an open card's question is not stored yet
@@ -610,6 +625,7 @@ export function ChatPage({
   async function answerCard(interpretation: string | null): Promise<void> {
     if (asking === null || !ready || busy || held) return;
     const { text } = asking;
+    setInput(""); // a choice answers the card: text typed beside it is not part of the question
     const attachments = readyAttachments(); // files may have changed while the card was open
     const before = beforeLastQuestion(messages);
     setMessages((list) =>
@@ -692,6 +708,8 @@ export function ChatPage({
       newRequestId: () => {
         const id = crypto.randomUUID();
         activeRequestRef.current = id;
+        // The page closed before this request started: cancel it at once.
+        if (!mountedRef.current) void cancelAgentTurn(deps, id);
         return id;
       },
     };

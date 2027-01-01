@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import {
   Button,
   Card,
@@ -21,7 +22,16 @@ const STATUS_LABEL: Record<PushCandidateStatus, string> = {
   skipped: "Skipped",
 };
 
-export const XML_PUSH_MESSAGE = "Save the book as SQLite in GnuCash to push from fin-app";
+/** Chip colors per status, from the shared status tokens (the stylesheet has one shared chip rule). */
+const CHIP_STYLE: Record<PushCandidateStatus, CSSProperties> = {
+  ready: { color: "var(--color-positive)", background: "var(--color-positive-bg)" },
+  possible_duplicate: { color: "var(--color-warning)", background: "var(--color-warning-bg)" },
+  changed_since_push: { color: "var(--color-info)", background: "var(--color-info-bg)" },
+  skipped: { color: "var(--color-status-draft)", background: "var(--color-status-draft-bg)" },
+};
+
+export const XML_PUSH_MESSAGE =
+  "Push needs a SQLite book, and this one is a GnuCash XML file. Open it in GnuCash, choose File, Save As, pick the sqlite3 data format, then link the new file on the Link book tab.";
 
 interface PushTabProps {
   push: PushState;
@@ -63,7 +73,10 @@ export function PushTab({ push, bookOk, isXml, probe, bookLinked }: PushTabProps
       id: "status",
       header: "Status",
       cell: (c) => (
-        <span className={`gnucash-push-chip gnucash-push-chip--${c.status}`}>
+        <span
+          className={`gnucash-push-chip gnucash-push-chip--${c.status}`}
+          style={CHIP_STYLE[c.status]}
+        >
           {STATUS_LABEL[c.status]}
         </span>
       ),
@@ -84,7 +97,9 @@ export function PushTab({ push, bookOk, isXml, probe, bookLinked }: PushTabProps
     },
   ];
   const count = push.ticked.size;
-  const pushLabel = `Push ${count} transaction${count === 1 ? "" : "s"}`;
+  // Never "Push 0 transactions": with nothing ticked the button names the action only.
+  const pushLabel = count === 0 ? "Push" : `Push ${count} transaction${count === 1 ? "" : "s"}`;
+  const pushReasonId = "gnucash-push-reason";
 
   return (
     <div className="gnucash-stack">
@@ -100,7 +115,8 @@ export function PushTab({ push, bookOk, isXml, probe, bookLinked }: PushTabProps
             />
           </label>
           <p className="gnucash-note">
-            Older unpushed transactions appear when the date is moved back.
+            Older unpushed transactions appear when the date is moved back. Check only reads the
+            book, so GnuCash can stay open; close it before you push.
           </p>
           <div className="gnucash-actions">
             <Button
@@ -156,12 +172,15 @@ export function PushTab({ push, bookOk, isXml, probe, bookLinked }: PushTabProps
               <Button
                 variant="primary"
                 disabled={busy || push.pushDisabledReason !== ""}
+                aria-describedby={push.pushDisabledReason !== "" ? pushReasonId : undefined}
                 onClick={() => push.setConfirmOpen(true)}
               >
                 {pushLabel}
               </Button>
               {push.pushDisabledReason !== "" && (
-                <span className="gnucash-note">{push.pushDisabledReason}</span>
+                <span id={pushReasonId} className="gnucash-note">
+                  {push.pushDisabledReason}
+                </span>
               )}
             </div>
           </div>

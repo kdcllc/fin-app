@@ -5,7 +5,7 @@
  */
 import type { PayeeUsage } from "./repositories/payees";
 import { payeeDuplicateKey } from "./payee-match";
-import { normalizeText } from "./text-match";
+import { payeeNameKey } from "./payee-key";
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -33,10 +33,8 @@ export function payeeUsageText(u: PayeeUsage): string {
   return receipts === null ? base : `${base} (its ${receipts} will have no payee)`;
 }
 
-/** The key two payee names share when they are copies: case, spaces and punctuation ignored. */
-export function payeeNameKey(name: string): string {
-  return normalizeText(name);
-}
+// One payee name key for Manage Entities and the statement line choices (see `payee-key.ts`).
+export { payeeNameKey };
 
 /**
  * Active payees whose names share a key (`payeeDuplicateKey`: the merchant part of a statement

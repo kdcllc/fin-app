@@ -216,7 +216,7 @@ describe("installing each module on a new book", () => {
       // data-brokers has a version 3 migration (letter templates and custom fields, then conversation id and reply folder);
       // business has a version 4 migration (recurring anchor day and pause reason)
       expect(await t.repos.moduleSchema.version(id)).toBe(
-        id === "business" ? 4 : id === "data-brokers" ? 3 : id === "investments" ? 2 : 1,
+        id === "business" ? 4 : id === "data-brokers" ? 3 : id === "investments" ? 3 : 1,
       );
       expect(await getModuleInstalled(settings, id, yes, t.repos.moduleSchema)).toBe(true);
 

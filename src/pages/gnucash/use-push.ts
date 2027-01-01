@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildPayload,
   planPush,
@@ -18,13 +18,20 @@ import { toUiErrorMessage } from "./model";
 const LOCKED_MESSAGE = "GnuCash has the book open. Close it and try again.";
 const SIDECAR_MESSAGE =
   "GnuCash may not have closed the book cleanly; open and close it in GnuCash, then try again.";
+/** The writer's leftover-sidecar message (`gnucash_writer.rs`) always contains this phrase. */
+const SIDECAR_PHRASE = /open and close it in GnuCash/i;
 const BACKUP_AT = /the backup is at (.+)$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+async function hashOf(bookPath: string): Promise<string> {
+  return sha256Hex(new TextEncoder().encode(bookPath));
+}
 
 /** Plain words for a refusal; `locked` keeps its fixed text unless GnuCash left a sidecar. */
 export function refusalMessage(refusal: PushRefusal): string {
   switch (refusal.code) {
     case "locked":
-      return /journal|wal/i.test(refusal.message) ? SIDECAR_MESSAGE : LOCKED_MESSAGE;
+      return SIDECAR_PHRASE.test(refusal.message) ? SIDECAR_MESSAGE : LOCKED_MESSAGE;
     case "unknown_schema":
       return `This GnuCash book version is not supported: ${refusal.message}`;
     case "not_sqlite":
@@ -34,7 +41,7 @@ export function refusalMessage(refusal: PushRefusal): string {
     case "backup_failed":
       return `fin-app could not back up the book, so nothing was written: ${refusal.message}`;
     case "changed_during_push":
-      return "The book changed while pushing; nothing was replaced";
+      return "The book changed while pushing; nothing was replaced.";
     case "verify_failed":
       return refusal.message;
     default:
@@ -75,7 +82,7 @@ export interface UsePushArgs {
 
 /** Push-tab state: the from date, the checked candidates, ticks, and the push flow. */
 export function usePush({ repos, bookPath, onPushed }: UsePushArgs) {
-  const [pushFrom, setPushFrom] = useState<string>("");
+  const [pushFrom, setPushFromState] = useState<string>("");
   const [candidates, setCandidates] = useState<PushCandidate[] | null>(null);
   const [ticked, setTicked] = useState<Set<number>>(() => new Set());
   const [checking, setChecking] = useState(false);
@@ -84,34 +91,66 @@ export function usePush({ repos, bookPath, onPushed }: UsePushArgs) {
   const [backupNote, setBackupNote] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<PushOutcome | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** True after a date change dropped the list; the next complete date checks again. */
+  const staleRef = useRef(false);
 
+  // The default is the day after the newest transaction pushed to the linked book.
   useEffect(() => {
     let cancelled = false;
-    void pushFromDefault(repos).then((date) => {
-      if (!cancelled) setPushFrom(date);
-    });
+    if (bookPath === null) return undefined;
+    void hashOf(bookPath)
+      .then((hash) => pushFromDefault(repos, hash))
+      .then((date) => {
+        if (!cancelled) setPushFromState(date);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(toUiErrorMessage(e));
+      });
     return () => {
       cancelled = true;
     };
-  }, [repos]);
+  }, [repos, bookPath]);
 
-  const check = useCallback(async () => {
-    if (bookPath === null || pushFrom === "") return;
-    setChecking(true);
-    setError(null);
-    setBackupNote(null);
-    setOutcome(null);
-    try {
-      const book = await gnucashReadBook(bookPath);
-      const next = await planPush(repos, book, { pushFrom });
-      setCandidates(next);
-      setTicked(defaultTicks(next));
-    } catch (e) {
-      setError(toUiErrorMessage(e));
-    } finally {
-      setChecking(false);
-    }
-  }, [bookPath, pushFrom, repos]);
+  const runCheck = useCallback(
+    async (from: string) => {
+      if (bookPath === null || from === "") return;
+      staleRef.current = false;
+      setChecking(true);
+      setError(null);
+      setBackupNote(null);
+      setOutcome(null);
+      try {
+        const book = await gnucashReadBook(bookPath);
+        const next = await planPush(repos, book, {
+          pushFrom: from,
+          bookPathHash: await hashOf(bookPath),
+        });
+        setCandidates(next);
+        setTicked(defaultTicks(next));
+      } catch (e) {
+        setError(toUiErrorMessage(e));
+      } finally {
+        setChecking(false);
+      }
+    },
+    [bookPath, repos],
+  );
+
+  const check = useCallback(() => runCheck(pushFrom), [runCheck, pushFrom]);
+
+  /** Moving the date drops the old list; a complete date re-checks so the list matches it. */
+  const setPushFrom = useCallback(
+    (date: string) => {
+      setPushFromState(date);
+      if (candidates !== null) {
+        staleRef.current = true;
+        setCandidates(null);
+        setTicked(new Set());
+      }
+      if (staleRef.current && ISO_DATE.test(date)) void runCheck(date);
+    },
+    [candidates, runCheck],
+  );
 
   const toggle = useCallback((id: number, on: boolean) => {
     setTicked((prev) => {
@@ -133,7 +172,12 @@ export function usePush({ repos, bookPath, onPushed }: UsePushArgs) {
     };
   }, [candidates]);
 
-  const pushDisabledReason = ticked.size === 0 ? "Tick at least one transaction to push." : "";
+  const pushDisabledReason =
+    counts.total === 0
+      ? "There is nothing to push from this date."
+      : ticked.size === 0
+        ? "Tick at least one transaction to push."
+        : "";
 
   const push = useCallback(async () => {
     setConfirmOpen(false);
@@ -143,23 +187,26 @@ export function usePush({ repos, bookPath, onPushed }: UsePushArgs) {
     setBackupNote(null);
     let payload: PushPayload | null = null;
     let written: PushResult | null = null;
+    let recorded = false;
     try {
       const book = await gnucashReadBook(bookPath);
-      payload = await buildPayload(repos, book, [...ticked]);
+      const bookHash = await hashOf(bookPath);
+      payload = await buildPayload(repos, book, [...ticked], bookHash);
       const result = await gnucashPushTransactions(bookPath, payload);
       written = result;
-      await recordPushResult(
-        repos,
-        result,
-        payload,
-        await sha256Hex(new TextEncoder().encode(bookPath)),
-      );
+      await recordPushResult(repos, result, payload, bookHash);
+      recorded = true;
       setOutcome({ result });
       setCandidates(null);
       setTicked(new Set());
       await onPushed();
     } catch (e) {
-      if (written !== null) {
+      if (recorded && written !== null) {
+        // Recorded fine; only refreshing the book's status failed. The result card stays.
+        setError(
+          `The push was recorded, but fin-app could not refresh the book's status (${toUiErrorMessage(e)}). Run Check again.`,
+        );
+      } else if (written !== null) {
         // The book was already updated: never allow a second push without a new Check.
         setCandidates(null);
         setTicked(new Set());
@@ -178,7 +225,7 @@ export function usePush({ repos, bookPath, onPushed }: UsePushArgs) {
               repos,
               { backupPath, written: e.written ?? [], verified: false },
               payload,
-              await sha256Hex(new TextEncoder().encode(bookPath)),
+              await hashOf(bookPath),
             );
           } catch (recordError) {
             setError(`${refusalMessage(e)} (${toUiErrorMessage(recordError)})`);

@@ -17,6 +17,8 @@ export interface ChatRepo {
   appendMessage(m: NewChatMessage): Promise<ChatMessageRecord>;
   appendToolCall(c: NewChatToolCall): Promise<ChatToolCallRecord>;
   listToolCalls(messageId: number): Promise<ChatToolCallRecord[]>;
+  /** One stored tool call by id (its action status and result included), or null. */
+  getToolCallAction(id: number): Promise<ChatToolCallRecord | null>;
   /** Claim or cancel a pending action; false when the row is not 'pending'. */
   setToolCallAction(
     id: number,
@@ -210,6 +212,14 @@ export function createChatRepo(db: Database): ChatRepo {
         [messageId],
       );
       return rows.map(toToolCall);
+    },
+
+    async getToolCallAction(id) {
+      const rows = await db.select<ToolCallRow>(
+        `SELECT ${TOOL_CALL_COLUMNS} FROM chat_tool_calls WHERE id = ?`,
+        [id],
+      );
+      return rows.length === 0 ? null : toToolCall(rows[0]);
     },
 
     async setToolCallAction(id, status, resultJson) {

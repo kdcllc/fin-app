@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // BIE-8: the invoice and estimate editors keep an archived customer as an option after the user
 // switches to another customer and back, without a reload. Invented values only.
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

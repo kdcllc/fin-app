@@ -8,7 +8,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Account } from "./support/test-db";
+import type { LedgerAccount as Account } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
@@ -131,7 +131,7 @@ beforeEach(async () => {
     name: "Checking Zed",
     type: "ASSET",
     subtype: "bank",
-    parent_id: root.id,
+    parent_id: root!.id,
   });
   dialog.open.mockReset();
   lib.storeStatementFile.mockReset();
@@ -281,6 +281,43 @@ describe("Dashboard Statements card", () => {
     expect(within(row).getByText("2 of last 3 months missing")).toBeTruthy();
     await user.click(within(row).getByRole("button", { name: "Open statements of Checking Zed" }));
     expect(await screen.findByText(`Panel Checking Zed ${checking.id}`)).toBeTruthy();
+  });
+});
+
+describe("Dashboard Statements card accounts", () => {
+  it("SL-F19: lists bank and card accounts only, not a file filed under an expense account", async () => {
+    const expenseRoot = await t.repos.ledger.getSystemAccount("root_expense");
+    const misc = await t.repos.ledger.insertAccount({
+      name: "Misc Spending",
+      type: "EXPENSE",
+      parent_id: expenseRoot!.id,
+    });
+    await addFile(checking.id, "2026-05", "may.pdf", "b");
+    await addFile(misc.id, "2026-05", "odd.pdf", "c");
+    render(<StatementsCard repos={t.repos} today={new Date(2026, 5, 10)} />);
+    const list = await screen.findByRole("list", { name: "Accounts with stored statements" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(
+      within(list).getByRole("button", { name: "Open statements of Checking Zed" }),
+    ).toBeTruthy();
+    expect(within(list).queryByText("Misc Spending")).toBeNull();
+  });
+
+  it("buildStatementRows keeps only the accounts of `only`", () => {
+    const files = [
+      { accountId: 1, periodMonth: "2026-05" },
+      { accountId: 2, periodMonth: "2026-05" },
+    ] as never[];
+    const rows = buildStatementRows(
+      files,
+      new Map([
+        [1, "Beta"],
+        [2, "Alpha"],
+      ]),
+      new Date(2026, 5, 10),
+      new Set([1]),
+    );
+    expect(rows.map((r) => r.accountId)).toEqual([1]);
   });
 });
 

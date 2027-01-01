@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isInvestmentOfx, parseInvestmentOfx } from "../../src/core/investments/import-ofx";
+import {
+  isInvestmentOfx,
+  parseInvestmentOfx,
+  parseInvestmentOfxByAccount,
+} from "../../src/core/investments/import-ofx";
 import { parseOfx } from "../../src/core/statement-ofx";
 
 const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../fixtures/investments-import/ofx");
@@ -83,6 +87,11 @@ describe("parseInvestmentOfx", () => {
       .length;
     const secEntries = (sgml.match(/<(STOCKINFO|MFINFO|OTHERINFO|DEBTINFO|OPTINFO)>/g) ?? [])
       .length;
+    // E22: the DTSTART/DTEND leaves of both INVTRANLISTs are shown as notes, not skipped silently.
+    const leafNotes = parsed.unparsed.filter((u) =>
+      /INVTRANLIST (DTSTART|DTEND)$/.test(u.location),
+    );
+    expect(leafNotes).toHaveLength(4);
     expect(otherChildren).toBe(2);
     expect(secEntries).toBe(4);
     const secUnparsed = parsed.unparsed.filter((u) => u.location.startsWith("SECLIST"));
@@ -97,14 +106,13 @@ describe("parseInvestmentOfx", () => {
       parsed.unparsed.length -
         notes.length -
         accountNotes.length -
+        leafNotes.length -
         otherChildren -
         secUnparsed.length +
         parsed.lines.length,
     ).toBe(elementCount(sgml));
     expect(elementCount(sgml)).toBe(23);
     for (const name of [
-      "CGLONG",
-      "CGSHORT",
       "RETOFCAP",
       "TRANSFER",
       "JRNLSEC",
@@ -175,5 +183,71 @@ describe("parseInvestmentOfx", () => {
 
   it("leaves the bank statement importer untouched", () => {
     expect(() => parseOfx(sgml)).toThrow(/No bank or credit-card/);
+  });
+
+  it("E7: imports CGLONG and CGSHORT income as capital gain lines and lists unknown types", () => {
+    expect(parsed.lines.filter((l) => l.kind === "capital_gain_long")).toHaveLength(1);
+    expect(parsed.lines.filter((l) => l.kind === "capital_gain_short")).toHaveLength(1);
+    expect(parsed.unparsed.some((u) => u.content.includes("CGLONG"))).toBe(false);
+    const one = (type: string): ReturnType<typeof parseInvestmentOfx> =>
+      parseInvestmentOfx(
+        `<OFX><INVSTMTRS><INVACCTFROM><ACCTID>55550001</INVACCTFROM><INVTRANLIST><INCOME><INVTRAN><FITID>X1<DTTRADE>20240105</INVTRAN><SECID><UNIQUEID>FAKE1<UNIQUEIDTYPE>CUSIP</SECID><INCOMETYPE>${type}<TOTAL>12.34</INCOME></INVTRANLIST></INVSTMTRS></OFX>`,
+      );
+    expect(one("MISC").lines).toMatchObject([{ kind: "dividend", amount_cents: 1234 }]);
+    expect(one("MISC").lines[0].memo).toBe("Miscellaneous income");
+    expect(one("CGSHORT").lines).toMatchObject([
+      { kind: "capital_gain_short", amount_cents: 1234 },
+    ]);
+    const odd = one("WEIRD");
+    expect(odd.lines).toHaveLength(0);
+    expect(odd.unparsed.some((u) => u.content.startsWith("income type WEIRD"))).toBe(true);
+  });
+
+  it("E6: TAXES and LOAD join the fee of a trade", () => {
+    const p = parseInvestmentOfx(
+      "<OFX><INVSTMTRS><INVACCTFROM><ACCTID>55550001</INVACCTFROM><INVTRANLIST><BUYSTOCK><INVBUY><INVTRAN><FITID>T1<DTTRADE>20240105</INVTRAN><SECID><UNIQUEID>FAKE1<UNIQUEIDTYPE>CUSIP</SECID><UNITS>2<UNITPRICE>10<COMMISSION>1.00<FEES>0.50<TAXES>0.25<LOAD>0.75<TOTAL>-22.50</INVBUY></BUYSTOCK></INVTRANLIST></INVSTMTRS></OFX>",
+    );
+    expect(p.lines).toMatchObject([{ amount_cents: -2250, fees_cents: 250 }]);
+  });
+
+  it("E13: a statement without ACCTID gets a note; equal last 4 digits are told apart", () => {
+    const two = (a: string, b: string): string =>
+      `<OFX><INVSTMTRS><INVACCTFROM><ACCTID>${a}</INVACCTFROM><INVTRANLIST></INVTRANLIST></INVSTMTRS><INVSTMTRS><INVACCTFROM><ACCTID>${b}</INVACCTFROM><INVTRANLIST></INVTRANLIST></INVSTMTRS></OFX>`;
+    const same = parseInvestmentOfx(two("AAAA11112222", "BBBB99992222"));
+    const note = same.unparsed.find((u) => u.content.includes("differs from"));
+    expect(note?.content).toContain("same last digits");
+    expect(JSON.stringify(same)).not.toContain("BBBB9999");
+    const equal = parseInvestmentOfx(two("AAAA11112222", "AAAA11112222"));
+    expect(equal.unparsed.some((u) => u.content.includes("differs from"))).toBe(false);
+    const missing = parseInvestmentOfx(
+      "<OFX><INVSTMTRS><INVTRANLIST></INVTRANLIST></INVSTMTRS></OFX>",
+    );
+    expect(missing.unparsed.some((u) => u.content.includes("has no ACCTID"))).toBe(true);
+  });
+
+  it("E8: splits a multi-account file into one staged file per account", () => {
+    const files = parseInvestmentOfxByAccount(sgml);
+    expect(files.map((f) => f.account_hint)).toEqual(["6789", "4321"]);
+    expect(files[0].lines.some((l) => l.line_key === "fitid:B1001")).toBe(true);
+    expect(files[0].lines.some((l) => l.line_key === "fitid:S2001")).toBe(false);
+    expect(files[1].lines.some((l) => l.line_key === "fitid:S2001")).toBe(true);
+    expect(files[0].positions).toHaveLength(1);
+    expect(files[1].positions).toHaveLength(1);
+    // nothing lost: the lines and unparsed notes of both files cover the merged file's
+    expect(files.reduce((n, f) => n + f.lines.length, 0)).toBe(parsed.lines.length);
+    expect(files.some((f) => f.unparsed.some((u) => u.content.includes("differs from")))).toBe(
+      false,
+    );
+    // single-account files behave as before
+    const single = parseInvestmentOfxByAccount(
+      "<OFX><INVSTMTRS><INVACCTFROM><ACCTID>55550001</INVACCTFROM><INVTRANLIST></INVTRANLIST></INVSTMTRS></OFX>",
+    );
+    expect(single).toHaveLength(1);
+    expect(single[0].account_hint).toBe("0001");
+    // equal last 4 digits still make two groups
+    const lookalike = parseInvestmentOfxByAccount(
+      "<OFX><INVSTMTRS><INVACCTFROM><ACCTID>AAA1111</INVACCTFROM><INVTRANLIST></INVTRANLIST></INVSTMTRS><INVSTMTRS><INVACCTFROM><ACCTID>BBB1111</INVACCTFROM><INVTRANLIST></INVTRANLIST></INVSTMTRS></OFX>",
+    );
+    expect(lookalike).toHaveLength(2);
   });
 });

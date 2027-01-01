@@ -79,7 +79,8 @@ function totalsOf(positions: readonly HoldingPosition[]): Totals {
   const t: Totals = { valueCents: 0, basisCents: 0, gainCents: 0, unpriced: 0 };
   for (const p of positions) {
     if (p.marketValueCents === null) {
-      if (p.quantity !== 0) t.unpriced += 1;
+      // Every row that shows "No price" counts, whatever its quantity.
+      t.unpriced += 1;
       continue;
     }
     t.valueCents += p.marketValueCents;

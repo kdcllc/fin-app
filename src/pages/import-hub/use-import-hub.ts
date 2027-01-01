@@ -3,7 +3,7 @@
  * detected as, the importer kind in use (detected or picked under **Not right?**), the stage the
  * running importer reports and whether it is busy. File access goes through injectable deps.
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   IMPORT_KIND_LABELS,
@@ -24,6 +24,11 @@ export interface ImportHubDeps {
   sniff?: (path: string) => Promise<ImportFileSniff>;
   /** Installed modules' importers; they take part in detection (none: core detection only). */
   detectors?: readonly ImportDetector[];
+  /**
+   * False while the installed modules are still being looked up: a file chosen meanwhile waits
+   * for them, so a module's importer is never skipped. Default true.
+   */
+  detectorsReady?: boolean;
 }
 
 /** Opens the Tauri file dialog with one filter listing every extension the Import page reads. */
@@ -126,6 +131,7 @@ export function useImportHub({
   pickPaths = defaultPickPaths,
   sniff = defaultSniff,
   detectors,
+  detectorsReady = true,
 }: ImportHubDeps) {
   const [state, setState] = useState<ImportHubState>(EMPTY);
   const [stage, setStage] = useState<ImportStage>("choose");
@@ -134,6 +140,13 @@ export function useImportHub({
   const [pickError, setPickError] = useState<string | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const chooseSeq = useRef(0);
+  // The newest detectors, and the choices waiting for them to be ready.
+  const latest = useRef({ detectors, ready: detectorsReady });
+  const waiting = useRef<Array<() => void>>([]);
+  useEffect(() => {
+    latest.current = { detectors, ready: detectorsReady };
+    if (detectorsReady) for (const resume of waiting.current.splice(0)) resume();
+  }, [detectors, detectorsReady]);
 
   /** Opens the picker, reads what detection needs from each file and decides the importer. */
   const choose = useCallback(
@@ -152,7 +165,11 @@ export function useImportHub({
       try {
         const sniffs = await Promise.all(paths.map((path) => sniff(path)));
         if (seq !== chooseSeq.current) return;
-        const detection = detectImportBatch(sniffs, detectors);
+        if (!latest.current.ready) {
+          await new Promise<void>((resume) => waiting.current.push(resume));
+          if (seq !== chooseSeq.current) return;
+        }
+        const detection = detectImportBatch(sniffs, latest.current.detectors);
         const chosen = paths;
         // The bank statement card asks for the statement importer when the sniff agrees with it.
         const forceStatement =
@@ -185,7 +202,7 @@ export function useImportHub({
         if (seq === chooseSeq.current) setReading(false);
       }
     },
-    [pickPaths, sniff, detectors],
+    [pickPaths, sniff],
   );
 
   /** Runs the importer of another kind on the same files (from **Not right?**). */

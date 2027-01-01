@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,48 +6,85 @@ import type { LedgerAccount } from "../src/core";
 import { AccountsPage } from "../src/pages/AccountsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
-const lib = vi.hoisted(() => ({
-  storeStatementFile: vi.fn(),
-  guessMonthForFile: vi.fn(),
-  revealStatementFile: vi.fn(),
-  registerImportedStatement: vi.fn(),
-  syncAccountStatements: vi.fn(),
+const libMocks = vi.hoisted(() => ({
+  archiveImportFile: vi.fn(),
+  listStatementArchiveFiles: vi.fn(),
+  deleteStatementFiles: vi.fn(),
+  extractText: vi.fn(),
+  ocrStatus: vi.fn(),
 }));
 const openMock = vi.hoisted(() => vi.fn());
-vi.mock("../src/statement-library", () => lib);
+// Only the outside world is mocked: the real store, guess and sync code in src/statement-library runs.
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openMock, save: vi.fn() }));
 vi.mock("../src/import-archive", () => ({
-  deleteStatementFiles: vi.fn(() => Promise.resolve([])),
+  archiveImportFile: libMocks.archiveImportFile,
+  listStatementArchiveFiles: libMocks.listStatementArchiveFiles,
+  deleteStatementFiles: libMocks.deleteStatementFiles,
 }));
 vi.mock("../src/file-drop", () => ({ useFileDrop: () => false }));
 vi.mock("../src/pdf-file", () => ({
-  tauriPdfPort: { renderPage: vi.fn(() => Promise.resolve(new Uint8Array([1]))) },
+  tauriPdfPort: {
+    renderPage: vi.fn(() => Promise.resolve(new Uint8Array([1]))),
+    extractText: libMocks.extractText,
+    ocrStatus: libMocks.ocrStatus,
+  },
 }));
 
 let t: TestDb;
 let checking: LedgerAccount;
-const Y = new Date().getFullYear() - 1;
+// A fixed clock keeps the grid's years stable whatever day the suite runs.
+const Y = 2025;
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(`${Y + 1}-03-15T12:00:00Z`));
   window.localStorage.clear();
-  Object.values(lib).forEach((f) => f.mockReset());
+  Object.values(libMocks).forEach((f) => f.mockReset());
   openMock.mockReset();
-  lib.syncAccountStatements.mockResolvedValue({
-    fromImports: 0,
-    fromFolder: 0,
-    monthsFilled: 0,
-    failed: 0,
+  libMocks.listStatementArchiveFiles.mockResolvedValue({ files: [], skipped: [] });
+  libMocks.deleteStatementFiles.mockResolvedValue([]);
+  libMocks.ocrStatus.mockResolvedValue({ installed: false });
+  // The text of a.pdf and b.pdf names a month; c.csv has none (its name decides).
+  libMocks.extractText.mockImplementation((path: string) => {
+    const text = path.endsWith("a.pdf")
+      ? `Statement Period January 1, ${Y} - January 31, ${Y}`
+      : path.endsWith("b.pdf")
+        ? `Statement Period February 1, ${Y} - February 28, ${Y}`
+        : "";
+    return Promise.resolve({
+      page_count: 1,
+      has_text_layer: true,
+      sha256: "s",
+      pages: [
+        {
+          index: 0,
+          width: 100,
+          height: 100,
+          runs: text === "" ? [] : [{ text, x: 0, y: 0, width: 1, height: 1, font_size: 10 }],
+        },
+      ],
+    });
   });
+  libMocks.archiveImportFile.mockImplementation((a: { sourcePath: string }) =>
+    Promise.resolve({
+      archivedPath: `/book${a.sourcePath}`,
+      sha256: a.sourcePath.padEnd(64, "x").slice(-64),
+      deduplicated: false,
+    }),
+  );
   t = openTestDb();
   const root = await t.repos.ledger.getSystemAccount("root_asset");
   checking = await t.repos.ledger.insertAccount({
     name: "Example Checking",
     type: "ASSET",
     subtype: "bank",
-    parent_id: root.id,
+    parent_id: root!.id,
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   t.close();
 });
@@ -56,32 +92,12 @@ afterEach(() => {
 describe("Accounts -> Statements -> upload three -> review -> store -> grid", () => {
   it("shows three stored months with the gap between them after correcting one guess", async () => {
     const user = userEvent.setup();
+    // c.csv has no text; its file name names April.
     openMock.mockResolvedValue([
       "/in/example-bank-a.pdf",
       "/in/example-bank-b.pdf",
-      "/in/example-bank-c.csv",
+      `/in/example-bank-${Y}-04.csv`,
     ]);
-    lib.guessMonthForFile.mockImplementation((p: string) =>
-      Promise.resolve(
-        p.endsWith("a.pdf")
-          ? { month: `${Y}-01`, basis: "text" }
-          : p.endsWith("b.pdf")
-            ? { month: `${Y}-02`, basis: "text" } // wrong guess, corrected below
-            : { month: `${Y}-04`, basis: "filename" },
-      ),
-    );
-    // Store into the real test DB so the grid reads what was actually saved.
-    lib.storeStatementFile.mockImplementation(
-      (a: { sourcePath: string; accountId: number; month: string | null }) =>
-        t.repos.statementLibrary.add({
-          accountId: a.accountId,
-          periodMonth: a.month,
-          archivedPath: `/book${a.sourcePath}`,
-          sha256: a.sourcePath.padEnd(64, "x").slice(-64),
-          originalName: a.sourcePath.split("/").pop() ?? "f",
-          source: "upload",
-        }),
-    );
 
     render(<AccountsPage repos={t.repos} onOpenRegister={() => undefined} />);
     await user.click(await screen.findByText("Example Checking"));
@@ -92,7 +108,7 @@ describe("Accounts -> Statements -> upload three -> review -> store -> grid", ()
     // Review shows the guesses and where they came from.
     const a = (await screen.findByLabelText("Month of example-bank-a.pdf")) as HTMLInputElement;
     const b = screen.getByLabelText("Month of example-bank-b.pdf") as HTMLInputElement;
-    const c = screen.getByLabelText("Month of example-bank-c.csv") as HTMLInputElement;
+    const c = screen.getByLabelText(`Month of example-bank-${Y}-04.csv`) as HTMLInputElement;
     expect([a.value, b.value, c.value]).toEqual([`${Y}-01`, `${Y}-02`, `${Y}-04`]);
     expect(screen.getAllByText("from statement text")).toHaveLength(2);
     expect(screen.getByText("from file name")).toBeTruthy();
@@ -102,7 +118,7 @@ describe("Accounts -> Statements -> upload three -> review -> store -> grid", ()
     await user.type(b, `${Y}-03`);
 
     await user.click(screen.getByRole("button", { name: "Store 3 statements" }));
-    await waitFor(() => expect(lib.storeStatementFile).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(libMocks.archiveImportFile).toHaveBeenCalledTimes(3));
 
     const stored = (await screen.findAllByRole("button", { name: /: stored statement$/ })).map(
       (el) => el.getAttribute("aria-label"),

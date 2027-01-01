@@ -77,7 +77,7 @@ beforeEach(async () => {
       name: "Checking",
       type: "ASSET",
       subtype: "bank",
-      parent_id: root?.id ?? null,
+      parent_id: root!.id,
     })
   ).id;
 });

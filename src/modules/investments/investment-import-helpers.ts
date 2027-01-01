@@ -3,16 +3,15 @@
  * entry, account choices, and the multi-account notes of an OFX file. No SQL, no I/O.
  */
 import {
+  GNUCASH_EXTENSIONS,
   IMPORT_QUANTITY_SCALE,
+  bookCurrencyOf,
   parseScaledDecimal,
-  type GnucashBook,
   type LedgerAccount,
   type UnparsedItem,
 } from "../../core";
 
 export type InvestmentSourceKind = "ofx" | "csv" | "gnucash";
-
-const GNUCASH_EXTENSIONS: ReadonlySet<string> = new Set(["gnucash", "sqlite", "db", "sql", "xml"]);
 
 export function extensionOf(path: string): string {
   const base = path.split(/[\\/]/).pop() ?? "";
@@ -103,20 +102,4 @@ export function otherAccountNotes(unparsed: readonly UnparsedItem[]): string[] {
   return found;
 }
 
-/** The book's own currency: the most used currency of its accounts (ties by name). */
-export function bookCurrencyOf(book: GnucashBook): string {
-  const counts = new Map<string, number>();
-  for (const account of book.accounts) {
-    if (account.commodity_namespace !== "CURRENCY") continue;
-    counts.set(account.commodity_mnemonic, (counts.get(account.commodity_mnemonic) ?? 0) + 1);
-  }
-  let best = "USD";
-  let bestCount = 0;
-  for (const [mnemonic, count] of [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (count > bestCount) {
-      best = mnemonic;
-      bestCount = count;
-    }
-  }
-  return best;
-}
+export { bookCurrencyOf };

@@ -184,8 +184,14 @@ export function EntityManagementPage({ repos, onOpenPage }: EntityManagementPage
   const activityKey = `${JSON.stringify(period)}:${activityVersion}`;
   // Anything not settled for the current key (earlier period, in flight) counts as loading.
   const activityNow = activity?.key === activityKey ? activity : null;
-  // While a newer request is in flight, keep rendering the last ready result.
-  const shownActivity = activityNow ?? (activity?.status === "ready" ? activity : null);
+  // While a newer request for the same period is in flight (a reload after an edit), keep
+  // rendering the last ready result. A different period never shows the old period's rows
+  // under the new heading: it shows the loading state until its own result arrives.
+  const shownActivity =
+    activityNow ??
+    (activity?.status === "ready" && activity.key.startsWith(`${JSON.stringify(period)}:`)
+      ? activity
+      : null);
   const activityMaps = useMemo(() => {
     const byId = (list: EntityActivity[]) => new Map(list.map((a) => [a.id, a]));
     return shownActivity?.status === "ready"

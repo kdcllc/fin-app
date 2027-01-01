@@ -154,6 +154,7 @@ pub(crate) const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (49, include_str!("../migrations/0049_gnucash_push.sql")),
     (50, include_str!("../migrations/0050_statement_library.sql")),
+    (51, include_str!("../migrations/0051_stable_058.sql")),
 ];
 
 /// Typed errors for the SQLite backend. Serialized as their `Display` string
@@ -1593,7 +1594,7 @@ mod tests {
     /// The `user_version` a fully migrated book reports.
     const LATEST_VERSION: i64 = MIGRATIONS[MIGRATIONS.len() - 1].0;
 
-    /// Tables after all shipped migrations (0001–0050), a legacy-path book.
+    /// Tables after all shipped migrations (0001–0051), a legacy-path book.
     const EXPECTED_TABLES: &[&str] = &[
         "account_bank_details",
         "account_tax_lines",
@@ -1687,6 +1688,11 @@ mod tests {
         "splits",
         "statement_accounts",
         "statement_chunks",
+        "statement_chunks_fts",
+        "statement_chunks_fts_config",
+        "statement_chunks_fts_data",
+        "statement_chunks_fts_docsize",
+        "statement_chunks_fts_idx",
         "statement_files",
         "statement_import_lines",
         "statement_imports",
@@ -1789,7 +1795,7 @@ mod tests {
             LATEST_VERSION,
             "fresh book should be migrated to the latest user_version"
         );
-        assert_eq!(LATEST_VERSION, 50, "latest migration should be version 50");
+        assert_eq!(LATEST_VERSION, 51, "latest migration should be version 51");
         assert_eq!(
             table_names(&conn),
             crate::module_schema::tests::core_tables(),
@@ -2979,7 +2985,7 @@ mod tests {
         let state = open_session(&book.path_str());
         apply_module_schema_impl(&state, "investments").unwrap();
 
-        assert_eq!(count(&state, "contribution_limits"), 38);
+        assert_eq!(count(&state, "contribution_limits"), 39);
         let conn = inspect(&book.path);
         let (cents, url): (i64, String) = conn
             .query_row(
@@ -2991,7 +2997,7 @@ mod tests {
             .unwrap();
         assert_eq!(cents, 750_000);
         assert!(url.starts_with("https://www.irs.gov/"));
-        let missing: i64 = conn
+        let seeded_2027: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM contribution_limits
                  WHERE tax_year = 2027 AND limit_kind = 'hsa_catch_up_55'",
@@ -2999,7 +3005,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(missing, 0);
+        assert_eq!(seeded_2027, 1, "module 0003 seeds the 2027 HSA catch-up");
 
         let indexes = index_names(&conn);
         for name in [
@@ -4832,5 +4838,179 @@ mod tests {
         assert!(Path::new(&info.path).starts_with(&custom));
         restore_backup_impl(&state, &info.path).expect("restore from the custom dir");
         assert!(!crate::backup::backups_dir_for_book(&fx.book.path).exists());
+    }
+
+    // ---- migration 0051 (stable 0.58 schema contract) ----
+
+    fn v50_conn() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[..50]).unwrap();
+        conn
+    }
+
+    fn insert_txn(conn: &Connection, id: i64) {
+        conn.execute(
+            "INSERT INTO transactions (id, date) VALUES (?1, '2026-03-01')",
+            [id],
+        )
+        .unwrap();
+    }
+
+    const GUID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const GUID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    #[test]
+    fn migration_0051_keeps_every_push_link_with_its_book_hash() {
+        let mut conn = v50_conn();
+        insert_txn(&conn, 1);
+        insert_txn(&conn, 2);
+        conn.execute_batch(&format!(
+            "INSERT INTO gnucash_pushes (id, book_path_hash, backup_path, transaction_count)
+               VALUES (1, 'hash-one', '/tmp/b1', 1), (2, 'hash-two', '/tmp/b2', 1);
+             INSERT INTO gnucash_push_links (transaction_id, push_id, txn_guid, content_hash)
+               VALUES (1, 1, '{GUID_A}', 'c1'), (2, 2, '{GUID_B}', 'c2');"
+        ))
+        .unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[50..]).unwrap();
+        let rows: Vec<(i64, String, String, String)> = conn
+            .prepare(
+                "SELECT transaction_id, book_path_hash, txn_guid, content_hash
+                 FROM gnucash_push_links ORDER BY transaction_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (1, "hash-one".into(), GUID_A.into(), "c1".into()),
+                (2, "hash-two".into(), GUID_B.into(), "c2".into()),
+            ]
+        );
+        assert!(foreign_key_violations(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn push_links_allow_one_link_per_transaction_and_book() {
+        let conn = {
+            let mut c = v50_conn();
+            apply_migrations(&mut c, &MIGRATIONS[50..]).unwrap();
+            c
+        };
+        insert_txn(&conn, 1);
+        conn.execute_batch(
+            "INSERT INTO gnucash_pushes (id, book_path_hash, backup_path, transaction_count)
+               VALUES (1, 'hash-one', '/tmp/b1', 1), (2, 'hash-two', '/tmp/b2', 1);",
+        )
+        .unwrap();
+        let link = |push: i64, book: &str, guid: &str| {
+            conn.execute(
+                "INSERT INTO gnucash_push_links
+                   (transaction_id, push_id, book_path_hash, txn_guid, content_hash)
+                 VALUES (1, ?1, ?2, ?3, 'c')",
+                rusqlite::params![push, book, guid],
+            )
+        };
+        link(1, "hash-one", GUID_A).unwrap();
+        link(2, "hash-two", GUID_B).unwrap();
+        assert!(
+            link(1, "hash-one", "cccccccccccccccccccccccccccccccc").is_err(),
+            "same (transaction, book) twice"
+        );
+        insert_txn(&conn, 2);
+        let same_guid_other_book = conn.execute(
+            "INSERT INTO gnucash_push_links
+               (transaction_id, push_id, book_path_hash, txn_guid, content_hash)
+             VALUES (2, 2, 'hash-two', ?1, 'c')",
+            [GUID_A],
+        );
+        assert!(same_guid_other_book.is_ok(), "same guid, different book");
+        let same_guid_same_book = conn.execute(
+            "INSERT INTO gnucash_push_links
+               (transaction_id, push_id, book_path_hash, txn_guid, content_hash)
+             VALUES (2, 1, 'hash-one', ?1, 'c')",
+            [GUID_A],
+        );
+        assert!(same_guid_same_book.is_err(), "same guid twice in one book");
+        let idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'index' AND name = 'idx_gnucash_push_links_push'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx, 1);
+    }
+
+    #[test]
+    fn migration_0051_adds_month_guess_column_and_backfills_chunk_search() {
+        let mut conn = v50_conn();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, name, type, parent_id)
+               VALUES (900, 'Sample Checking', 'ASSET', (SELECT id FROM accounts WHERE system_role = 'root_asset'));
+             INSERT INTO statement_files
+               (id, account_id, archived_path, sha256, original_name, source)
+               VALUES (1, 900, 'a.pdf', 'h1', 'a.pdf', 'upload');
+             INSERT INTO statement_chunks (file_id, page, ordinal, text, model, dims, embedding)
+               VALUES (1, 1, 0, 'zebra crossing fee', 'm', 1, 'AAAA');",
+        )
+        .unwrap();
+        apply_migrations(&mut conn, &MIGRATIONS[50..]).unwrap();
+        let failed: Option<String> = conn
+            .query_row(
+                "SELECT month_guess_failed_hash FROM statement_files WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(failed, None);
+        let hits = |q: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM statement_chunks_fts WHERE statement_chunks_fts MATCH ?1",
+                [q],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(hits("zebra"), 1, "backfill");
+        conn.execute(
+            "INSERT INTO statement_chunks (file_id, page, ordinal, text, model, dims, embedding)
+             VALUES (1, 1, 1, 'giraffe fee', 'm', 1, 'AAAA')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(hits("giraffe"), 1, "insert trigger");
+        conn.execute(
+            "UPDATE statement_chunks SET text = 'lion fee' WHERE ordinal = 1",
+            [],
+        )
+        .unwrap();
+        assert_eq!(hits("giraffe"), 0, "update trigger removes old text");
+        assert_eq!(hits("lion"), 1, "update trigger adds new text");
+        conn.execute("DELETE FROM statement_chunks WHERE ordinal = 1", [])
+            .unwrap();
+        assert_eq!(hits("lion"), 0, "delete trigger");
+    }
+
+    #[test]
+    fn bundled_sqlite_has_fts5() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE probe USING fts5(body);
+             INSERT INTO probe (body) VALUES ('sample text');",
+        )
+        .unwrap();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM probe WHERE probe MATCH 'sample'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
     }
 }

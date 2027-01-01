@@ -26,6 +26,7 @@ All three use **placeholder data only** (names, last-4s, GUIDs) - never real bil
 ## Investment import fixtures (task 04)
 
 - `investments-book.sql` / `investments-book.gnucash.xml` - the same invented book in SQLite and XML form: Assets:Brokerage (placeholder) with Cash (BANK), ACME and BOLT (STOCK), FAKEX (MUTUAL) and EURX (STOCK, traded in EUR); Checking, Dividends, Brokerage Fees, Opening Balances. Scenarios: buys (one from Checking, one with a commission), a sell, a dividend to brokerage cash, a dividend to Checking, a reinvested dividend, a 2-for-1 split, a EUR purchase (listed as unparsed), and 3 USD prices. Fake CUSIPs (`ZZ0000…`), names and GUIDs only; the Rust tests prove both files read to the same book.
+- `investments-book-output.json` - the `GnucashBook` the Rust `read_book_sqlite` returns for `investments-book.sql` (E14). The TypeScript investment-import tests load it through `tests/support/gnucash-investments-golden.ts` instead of re-implementing the reader. Regenerate it after a reader change by serializing `read_book_sqlite(&build_investments_book())` the way `full_book_matches_golden` does (`serde_json::to_string_pretty` plus a newline).
 
 ## Writer tests (`gnucash_writer.rs`)
 

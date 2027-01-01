@@ -71,6 +71,10 @@ cleanup() {
     [ -n "$pg" ] || continue
     kill -KILL -- "-$pg" 2>/dev/null || true
   done
+  if [ -n "${REAL_BEFORE:-}" ] && [ "$(REAL_HOME_FINGERPRINT)" != "$REAL_BEFORE" ]; then
+    echo "[site-screenshots] the configured app data or config dir changed during the run: ${REAL_APP_DIRS[*]}" >&2
+    status=1
+  fi
   if [ "$KEEP" = 1 ]; then
     log "kept temp dir: $WORK"
   else
@@ -98,6 +102,18 @@ else
   esac
 fi
 [ -e "$BOOK" ] && die "book $BOOK already exists; the script only seeds a fresh book"
+
+# The configured (real) app data and app config dirs (the default book lives in the config dir)
+# are fingerprinted by name, size and mtime only (no content is read) before the run and
+# compared after it; any difference fails the run.
+REAL_APP_DIRS=("${XDG_DATA_HOME:-$HOME/.local/share}/com.kdcllc.finapp" "${XDG_CONFIG_HOME:-$HOME/.config}/com.kdcllc.finapp")
+REAL_HOME_FINGERPRINT() {
+  local d
+  for d in "${REAL_APP_DIRS[@]}"; do
+    [ -d "$d" ] && find "$d" -type f -printf '%p %s %T@\n' 2>/dev/null
+  done | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+REAL_BEFORE="$(REAL_HOME_FINGERPRINT)"
 mkdir -p "$(dirname "$BOOK")"
 
 # ---------------------------------------------------------------- prerequisites
@@ -206,7 +222,7 @@ log "book created by the app at schema v$version"
 # ---------------------------------------------------------------- 2. seed
 log "2/4 seeding fictitious demo data..."
 (cd "$REPO" && npx esbuild "$HERE/seed.ts" --bundle --platform=node --format=cjs --target=node20 \
-  --external:better-sqlite3 --log-level=warning --outfile="$WORK/seed.cjs")
+  --external:better-sqlite3 --define:import.meta.url='""' --log-level=warning --outfile="$WORK/seed.cjs")
 TODAY="$(date +%F)"
 (cd "$REPO" && NODE_PATH="$REPO/node_modules" node "$WORK/seed.cjs" "$BOOK" "$TODAY")
 

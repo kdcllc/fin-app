@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BROKER_CATALOG, activeCatalog, unregisteredIds } from "../../src/core";
 import { fetchCatalog } from "../../src/modules/data-brokers/ipc";
@@ -178,5 +178,90 @@ describe("Brokers page catalog refresh", () => {
     const dialog = await openReview(user);
     expect(within(dialog).getByText("The catalog is up to date.")).toBeTruthy();
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Close" })).toBeTruthy());
+  });
+
+  it.each([
+    ["shape", JSON.stringify([1, 2, 3]), /not in the format fin-app expects/],
+    [
+      "too_small",
+      JSON.stringify({
+        sources: { ca: {}, or: {}, tx: {} },
+        brokers: {
+          "only-one-test": { name: "Only One", website: "only.test", source: "texas registry" },
+        },
+      }),
+      /far fewer registered brokers/,
+    ],
+  ])("shows plain text for a %s upstream list and writes nothing", async (_code, body, text) => {
+    fetchMock.mockResolvedValue(body);
+    const user = userEvent.setup();
+    render(<BrokersPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Refresh catalog" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(text);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await t.repos.privacyCatalog.list()).toEqual([]);
+  });
+
+  it("says a check is already running when the fetch is busy", async () => {
+    fetchMock.mockRejectedValue({ code: "busy", message: "Tavily is busy" });
+    const user = userEvent.setup();
+    render(<BrokersPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Refresh catalog" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/already running/);
+    expect(alert.textContent).not.toMatch(/Tavily/);
+  });
+
+  it("a saved list that cannot be read says so on the page too (CR-8), and fetches nothing", async () => {
+    const user = userEvent.setup();
+    render(<BrokersPage {...pageProps()} />);
+    await user.click(await screen.findByRole("button", { name: "Refresh catalog" }));
+    // A first refresh loads fine; now the stored overlay is tampered with.
+    await screen.findByRole("dialog");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    fetchMock.mockClear();
+    vi.spyOn(t.repos.privacyCatalog, "list").mockRejectedValue(new Error("tampered overlay"));
+    await user.click(screen.getByRole("button", { name: "Refresh catalog" }));
+    await waitFor(() => expect(screen.getAllByRole("alert").length).toBe(2));
+    for (const alert of screen.getAllByRole("alert")) {
+      expect(alert.textContent).toMatch(/saved broker list could not be read/);
+      expect(alert.textContent).not.toMatch(/tampered/);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the review open and shows the error when Apply fails", async () => {
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    vi.spyOn(t.repos.privacyCatalog, "applyRefresh").mockRejectedValue(new Error("disk full"));
+    await user.click(within(dialog).getByRole("button", { name: "Apply 2 changes" }));
+    await waitFor(() => expect(screen.getAllByRole("alert").length).toBeGreaterThan(0));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(await t.repos.privacyCatalog.lastRefresh()).toBeNull();
+  });
+
+  it("Escape does not close the review while Apply is running (CR-13)", async () => {
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    let release: () => void = () => {};
+    let started = false;
+    const real = t.repos.privacyCatalog.applyRefresh.bind(t.repos.privacyCatalog);
+    vi.spyOn(t.repos.privacyCatalog, "applyRefresh").mockImplementation(async (...args) => {
+      started = true;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return real(...args);
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Apply 2 changes" }));
+    await waitFor(() => expect(started).toBe(true));
+    // Escape (the dialog's keydown) and the native cancel event both try to close it.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    release();
+    await screen.findByText(/Catalog updated: 1 added/);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

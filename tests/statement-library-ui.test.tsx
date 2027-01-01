@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -69,6 +68,7 @@ beforeEach(async () => {
     fromFolder: 0,
     monthsFilled: 0,
     failed: 0,
+    skipped: [],
   });
   lib.revealStatementFile.mockResolvedValue(undefined);
   t = openTestDb();
@@ -140,12 +140,13 @@ describe("auto sync", () => {
       fromFolder: 1,
       monthsFilled: 1,
       failed: 0,
+      skipped: [],
     });
     const spy = vi.spyOn(t.repos.statementLibrary, "listByAccount");
     renderPanel();
     expect(
       await screen.findByText(
-        "Added 2 statements found in the account folder. Set the month for 1 statement.",
+        "Added 1 statement from the import history. Added 1 statement found in the account folder. Set the month for 1 statement.",
       ),
     ).toBeTruthy();
     expect(lib.syncAccountStatements).toHaveBeenCalledTimes(1);
@@ -180,6 +181,7 @@ describe("auto sync", () => {
       fromFolder: 0,
       monthsFilled: 0,
       failed: 2,
+      skipped: [],
     });
     renderPanel();
     expect(await screen.findByText("2 files could not be added.")).toBeTruthy();
@@ -198,7 +200,7 @@ describe("auto sync", () => {
       />,
     );
     await waitFor(() => expect(lib.syncAccountStatements).toHaveBeenCalledTimes(2));
-    resolveFirst({ fromImports: 5, fromFolder: 0, monthsFilled: 0, failed: 0 });
+    resolveFirst({ fromImports: 5, fromFolder: 0, monthsFilled: 0, failed: 0, skipped: [] });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(/found in the account folder/)).toBeNull();
   });
@@ -335,6 +337,127 @@ describe("replace and remove", () => {
     await waitFor(async () =>
       expect((await t.repos.statementLibrary.get(f.id))?.endingBalanceCents).toBe(1005),
     );
+  });
+});
+
+describe("panel behaviour fixes", () => {
+  it("SL-F13: the clicked gap cell's month wins over a file-name guess, not over the text", async () => {
+    const user = userEvent.setup();
+    lib.guessMonthForFile.mockImplementation((p: string) =>
+      Promise.resolve(
+        p.endsWith("a.pdf")
+          ? { month: "2025-07", basis: "filename" }
+          : { month: "2025-08", basis: "text" },
+      ),
+    );
+    openMock.mockResolvedValue(["/x/a.pdf", "/x/b.pdf"]);
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: `January ${YEAR}: no statement` }));
+    expect(((await screen.findByLabelText("Month of a.pdf")) as HTMLInputElement).value).toBe(
+      `${YEAR}-01`,
+    );
+    expect((screen.getByLabelText("Month of b.pdf") as HTMLInputElement).value).toBe("2025-08");
+  });
+
+  it("SL-F14: Replace is busy before the picker opens, so nothing else can start", async () => {
+    await addFile(`${YEAR}-01`, "jan.pdf", "g1");
+    const user = userEvent.setup();
+    let pick: (v: string | null) => void = () => undefined;
+    openMock.mockImplementation(() => new Promise((r) => (pick = r)));
+    renderPanel(vi.fn());
+    await user.click(
+      await screen.findByRole("button", { name: `January ${YEAR}: stored statement` }),
+    );
+    await user.click(screen.getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(openMock).toHaveBeenCalledTimes(1));
+    for (const name of [
+      "Replace",
+      "Upload statements",
+      "Import statement",
+      "Remove from library",
+    ]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    pick(null); // cancelled: busy ends
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Import statement" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+    expect(openMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("SL-F12: the selected month's file actions are scrolled into view", async () => {
+    await addFile(`${YEAR}-01`, "jan.pdf", "g2");
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const user = userEvent.setup();
+      renderPanel();
+      await user.click(
+        await screen.findByRole("button", { name: `January ${YEAR}: stored statement` }),
+      );
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      expect(scroll.mock.contexts[0]).toBe(
+        screen.getByRole("region", { name: `January ${YEAR} statements` }),
+      );
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("S11: the note names the import history when that is where the rows came from", async () => {
+    lib.syncAccountStatements.mockResolvedValue({
+      fromImports: 2,
+      fromFolder: 0,
+      monthsFilled: 0,
+      failed: 0,
+      skipped: [],
+    });
+    renderPanel();
+    expect(await screen.findByText("Added 2 statements from the import history.")).toBeTruthy();
+    expect(screen.queryByText(/account folder/)).toBeNull();
+  });
+
+  it("shows what the folder scan skipped instead of dropping it", async () => {
+    lib.syncAccountStatements.mockResolvedValue({
+      fromImports: 0,
+      fromFolder: 0,
+      monthsFilled: 0,
+      failed: 0,
+      skipped: ["folder A: unreadable", "odd name", "folder B: unreadable", "folder C: unreadable"],
+    });
+    renderPanel();
+    expect(
+      await screen.findByText(
+        "Not checked: folder A: unreadable; odd name; folder B: unreadable; and 1 more.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("S9: once everything is stored there is one close action, Done", async () => {
+    const user = userEvent.setup();
+    lib.guessMonthForFile.mockResolvedValue({ month: "2025-03", basis: "text" });
+    openMock.mockResolvedValue(["/x/a.pdf"]);
+    lib.storeStatementFile.mockResolvedValue({ file: { id: 2 }, deduplicated: false });
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Upload statements" }));
+    expect(screen.getByRole("button", { name: "Close review" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Store 1 statement" }));
+    await screen.findByText("Stored");
+    expect(screen.queryByRole("button", { name: "Close review" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(1);
+  });
+
+  it("SL-F15: an account with no statements says so", async () => {
+    const view = renderPanel();
+    expect(await screen.findByText(/No statements yet/)).toBeTruthy();
+    view.unmount();
+    await addFile(`${YEAR}-01`, "jan.pdf", "g3");
+    renderPanel();
+    await screen.findByRole("button", { name: `January ${YEAR}: stored statement` });
+    expect(screen.queryByText(/No statements yet/)).toBeNull();
   });
 });
 

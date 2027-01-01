@@ -4,7 +4,6 @@
  * answers with the citation token, and the token becomes a button that opens the cited page.
  * Every name and value is invented.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -105,7 +104,7 @@ describe("Ask: search_statements -> citation -> preview", () => {
       name: "Example Checking",
       type: "ASSET",
       subtype: "bank",
-      parent_id: root.id,
+      parent_id: root!.id,
     });
     const file = (
       await t.repos.statementLibrary.add({

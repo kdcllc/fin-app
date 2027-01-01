@@ -68,8 +68,11 @@ export const CLARIFY_SCHEMA: JsonSchema = {
 
 const skipped = (reason: string): ClarifyResult => ({ kind: "skipped", reason });
 
+/** Numbers as written; `15k` keeps its suffix so it is never read as the plain 15. */
 function numberTokens(text: string): string[] {
-  return (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((t) => t.replace(/,/g, ""));
+  return (text.match(/\d[\d,]*(?:\.\d+)?(?:[kmb]\b)?/gi) ?? []).map((t) =>
+    t.replace(/[,\s]/g, "").toLowerCase(),
+  );
 }
 
 const MONTH_ALIASES: Record<string, number> = {
@@ -99,6 +102,14 @@ const MONTH_ALIASES: Record<string, number> = {
   december: 12,
 };
 const AMOUNT_WORDS = ["hundred", "thousand", "million", "billion"];
+const NUMBER_WORDS = new Set(
+  (
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen " +
+    "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety " +
+    "hundred thousand million billion and"
+  ).split(" "),
+);
+const MONEY_UNITS = new Set(["dollar", "dollars", "buck", "bucks", "cent", "cents", "usd"]);
 
 function words(text: string): string[] {
   return text.toLowerCase().match(/[a-z]+/g) ?? [];
@@ -118,6 +129,19 @@ function amountWords(text: string): Set<string> {
   for (const w of words(text)) {
     const base = w.endsWith("s") ? w.slice(0, -1) : w;
     if (AMOUNT_WORDS.includes(base)) out.add(base);
+  }
+  return out;
+}
+
+/** Number words spelled out in front of a money unit: "fifty dollars", "twelve hundred bucks". */
+function spelledAmountWords(text: string): Set<string> {
+  const out = new Set<string>();
+  const list = words(text);
+  for (let i = 0; i < list.length; i += 1) {
+    if (!MONEY_UNITS.has(list[i])) continue;
+    for (let j = i - 1; j >= 0 && NUMBER_WORDS.has(list[j]); j -= 1) {
+      if (list[j] !== "and") out.add(list[j]);
+    }
   }
   return out;
 }
@@ -145,7 +169,9 @@ export function interpretationIsGrounded(
   const allowedMonths = monthValues(allowed);
   if (![...monthValues(interpretation)].every((m) => allowedMonths.has(m))) return false;
   const allowedWords = amountWords(allowed);
-  return [...amountWords(interpretation)].every((w) => allowedWords.has(w));
+  if (![...amountWords(interpretation)].every((w) => allowedWords.has(w))) return false;
+  const allowedAll = new Set(words(allowed));
+  return [...spelledAmountWords(interpretation)].every((w) => allowedAll.has(w));
 }
 
 function clip(text: string, max: number): string {

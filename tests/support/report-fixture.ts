@@ -1,5 +1,5 @@
 import fixture from "../fixtures/report/reporting-fixture.json";
-import type { Repositories } from "../../src/core";
+import type { AccountKind, Repositories } from "../../src/core";
 import type { TestDb } from "./test-db";
 
 /** Inclusive report window with literal expected totals in `reporting-fixture.json`. */
@@ -48,7 +48,10 @@ export async function seedReportingFixture(
   const categoryIds = new Map<string, number>();
 
   for (const account of fixture.accounts) {
-    accountIds.set(account.name, (await repos.accounts.insert(account)).id);
+    accountIds.set(
+      account.name,
+      (await repos.accounts.insert({ ...account, kind: account.kind as AccountKind })).id,
+    );
   }
   for (const payee of fixture.payees) {
     payeeIds.set(payee.name, (await repos.payees.insert(payee)).id);

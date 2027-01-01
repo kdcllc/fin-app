@@ -103,7 +103,7 @@ describe("Modules screen on a new book", () => {
     await user.click(within(row("investments")).getByRole("button", { name: "Install" }));
     await screen.findByText("Investments installed.");
     expect(await tableExists("lots")).toBe(true);
-    expect(await t.repos.moduleSchema.version("investments")).toBe(2);
+    expect(await t.repos.moduleSchema.version("investments")).toBe(3);
     await waitFor(() =>
       expect(within(row("investments")).getByRole("status").textContent).toBe("Installed"),
     );

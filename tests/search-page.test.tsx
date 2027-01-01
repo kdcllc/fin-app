@@ -3,8 +3,9 @@
  * The Search page over a small invented book (CLAUDE.md rule 6: every name, date and amount here
  * is made up), plus the Ctrl+F flow through the real App shell. Amounts are integer cents.
  */
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AccountChangesContext } from "../src/account-changes";
@@ -21,7 +22,7 @@ import { openTestDb, type TestDb } from "./support/test-db";
 // ---- App shell mocks (only Tauri bridges and outside services) --------------------------------
 
 let persistedSettings: AppSettings;
-const openBookMock = vi.fn(async () => ({ db: t.db, repos: t.repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: t.db, repos: t.repos }));
 
 vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
@@ -513,6 +514,7 @@ describe("Ctrl+F through the app shell", () => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
       bookMode: "local",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
     };

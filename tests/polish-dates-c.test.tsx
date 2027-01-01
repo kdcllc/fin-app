@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -127,6 +126,7 @@ describe("F6 per-location dates (2031-04-09 shows formatted, never raw)", () => 
       },
     ]);
     vi.spyOn(core, "searchTransactions").mockResolvedValue({
+      count: 1,
       truncated: false,
       rows: [
         {

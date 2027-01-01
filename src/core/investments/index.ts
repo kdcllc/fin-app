@@ -131,8 +131,10 @@ export {
   IMPORT_PRICE_SCALE,
   IMPORT_QUANTITY_SCALE,
   contentHash,
+  csvLineKey,
   fitidLineKey,
   hashedLineKey,
+  isRealIsoDate,
   makeStagedLine,
   parseScaledDecimal,
   securityKey,
@@ -158,7 +160,7 @@ export type {
   ReviewSecurity,
   ReviewStatus,
 } from "./import-engine";
-export { isInvestmentOfx, parseInvestmentOfx } from "./import-ofx";
+export { isInvestmentOfx, parseInvestmentOfx, parseInvestmentOfxByAccount } from "./import-ofx";
 export {
   INVESTMENT_CSV_ACTIONS,
   INVESTMENT_CSV_COLUMN_FIELDS,
@@ -167,10 +169,12 @@ export {
   guessInvestmentCsvMapping,
   investmentCsvHeaderSignature,
   loadInvestmentCsvMapping,
+  loadInvestmentCsvMappingChecked,
   normalizeActionWord,
   parseInvestmentCsv,
   parseInvestmentRows,
   saveInvestmentCsvMapping,
+  validateInvestmentCsvMapping,
 } from "./import-csv";
 export type {
   InvestmentCsvAction,

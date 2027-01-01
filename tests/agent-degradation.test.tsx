@@ -3,8 +3,8 @@
  * No-Ollama regression: with the LLM bridge unreachable, the app renders every existing page as
  * before, Ask and Settings show setup notices, and nothing rejects unhandled.
  */
-import React from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
@@ -37,23 +37,21 @@ const reposStub: Repositories = {
     sumSplitsByAccount: vi.fn(async () => []),
     listReconcileSummaries: vi.fn(async () => []),
   } as unknown as Repositories["ledger"],
-  payees: { list: vi.fn(async () => []) } as Repositories["payees"],
-  payments: { list: vi.fn(async () => []) } as Repositories["payments"],
+  payees: { list: vi.fn(async () => []) } as unknown as Repositories["payees"],
+  payments: { list: vi.fn(async () => []) } as unknown as Repositories["payments"],
   recurringBills: {
     list: vi.fn(async () => []),
     listSuggestionDismissals: vi.fn(async () => []),
-  } as Repositories["recurringBills"],
+  } as unknown as Repositories["recurringBills"],
   statements: {
     latestStatementBalance: vi.fn(async () => null),
     listImports: vi.fn(async () => []),
   } as unknown as Repositories["statements"],
   batch: vi.fn(async () => []),
-  withTransaction: vi.fn(async (work: (repos: Repositories) => Promise<unknown>) =>
-    work(reposStub),
-  ),
-};
+  withTransaction: async <T,>(work: (repos: Repositories) => Promise<T>) => work(reposStub),
+} as unknown as Repositories;
 const dbStub = {} as Database;
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos: reposStub }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos: reposStub }));
 const invokeMock = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async () => undefined);
 
 const bridgeDown = (what: string) => async (): Promise<never> => {
@@ -181,6 +179,7 @@ beforeEach(() => {
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };

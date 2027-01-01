@@ -75,7 +75,7 @@ describe("seeding of an existing book (no stored choice)", () => {
   });
 
   it("derives only Business installed when the book has one business", async () => {
-    await createBusiness(t.repos, { name: "Acme Sample", next_seq: 1 });
+    await createBusiness(t.repos, { name: "Acme Sample" });
     expect(await states()).toEqual({ ...NONE, business: true });
   });
 
@@ -101,7 +101,7 @@ describe("seeding of an existing book (no stored choice)", () => {
   });
 
   it("never writes a derived value to book_settings", async () => {
-    await createBusiness(t.repos, { name: "Acme Sample", next_seq: 1 });
+    await createBusiness(t.repos, { name: "Acme Sample" });
     await addMember();
     await states();
     await states();
@@ -121,7 +121,7 @@ describe("seeding of an existing book (no stored choice)", () => {
   });
 
   it("lets a stored false win over existing data", async () => {
-    await createBusiness(t.repos, { name: "Acme Sample", next_seq: 1 });
+    await createBusiness(t.repos, { name: "Acme Sample" });
     await setModuleInstalled(t.repos.bookSettings, "business", false);
     expect(await installed("business")).toBe(false);
     expect(await t.repos.bookSettings.get(moduleInstalledKey("business"))).toBe(false);
@@ -142,7 +142,7 @@ describe("seeding of an existing book (no stored choice)", () => {
 
 describe("Remove then Install keeps every row", () => {
   async function seedAll() {
-    const biz = await createBusiness(t.repos, { name: "Acme Sample", next_seq: 1 });
+    const biz = await createBusiness(t.repos, { name: "Acme Sample" });
     await createCustomer(t.repos, { business_id: biz.id, name: "Globex Sample" });
     await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
     await addMetalProduct();
@@ -169,7 +169,7 @@ describe("Remove then Install keeps every row", () => {
     if (id === "investments") {
       return [
         (await t.repos.investmentAccounts!.list()).length,
-        (await t.repos.metalProducts.list()).map((p) => p.name),
+        (await t.repos.metalProducts.list()).map((p) => [p.commodity_id, p.metal]),
       ];
     }
     return (await t.repos.privacyMembers.list()).map((m) => m.full_name);

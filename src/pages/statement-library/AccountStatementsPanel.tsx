@@ -44,6 +44,9 @@ function monthLabel(month: string): string {
   return `${MONTH_NAMES[Number(m) - 1] ?? m} ${y}`;
 }
 
+/** How many skipped folders or files the panel names before "and N more". */
+const SKIPPED_SHOWN = 3;
+
 function sourceLabel(file: StatementFile): string {
   return file.source === "import" ? "Imported" : "Uploaded";
 }
@@ -91,11 +94,16 @@ export function AccountStatementsPanel({
           accountLabel: account.name,
         });
         if (mine !== syncSeq.current) return;
-        const found = r.fromImports + r.fromFolder;
         const parts: string[] = [];
-        if (found > 0) {
+        // Say where the rows came from: the import history and the folder are different sources.
+        if (r.fromImports > 0) {
           parts.push(
-            `Added ${found} ${found === 1 ? "statement" : "statements"} found in the account folder.`,
+            `Added ${r.fromImports} ${r.fromImports === 1 ? "statement" : "statements"} from the import history.`,
+          );
+        }
+        if (r.fromFolder > 0) {
+          parts.push(
+            `Added ${r.fromFolder} ${r.fromFolder === 1 ? "statement" : "statements"} found in the account folder.`,
           );
         }
         if (r.monthsFilled > 0) {
@@ -104,9 +112,16 @@ export function AccountStatementsPanel({
           );
         }
         setSyncNote(parts.length > 0 ? parts.join(" ") : null);
+        const problems: string[] = [];
         if (r.failed > 0) {
-          setSyncWarning(`${r.failed} ${r.failed === 1 ? "file" : "files"} could not be added.`);
+          problems.push(`${r.failed} ${r.failed === 1 ? "file" : "files"} could not be added.`);
         }
+        if (r.skipped.length > 0) {
+          const shown = r.skipped.slice(0, SKIPPED_SHOWN).join("; ");
+          const more = r.skipped.length - SKIPPED_SHOWN;
+          problems.push(`Not checked: ${shown}${more > 0 ? `; and ${more} more` : ""}.`);
+        }
+        setSyncWarning(problems.length > 0 ? problems.join(" ") : null);
         await reload();
       } catch (e) {
         if (mine !== syncSeq.current) return;
@@ -120,6 +135,15 @@ export function AccountStatementsPanel({
 
   const selectedFiles =
     selectedMonth === null ? [] : lib.files.filter((f) => f.periodMonth === selectedMonth);
+  const monthFilesRef = useRef<HTMLElement | null>(null);
+  const hasSelectedFiles = selectedFiles.length > 0;
+  useEffect(() => {
+    // The month's file actions open below the grid: bring them into view.
+    const el = monthFilesRef.current;
+    if (selectedMonth !== null && hasSelectedFiles && el !== null) {
+      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+    }
+  }, [selectedMonth, hasSelectedFiles]);
 
   async function addPaths(paths: string[], preset: string | null): Promise<void> {
     lib.setError(null);
@@ -135,7 +159,9 @@ export function AccountStatementsPanel({
       let basis: UploadRow["basis"] = "none";
       try {
         const guess = await guessMonthForFile(path);
-        if (guess.month !== null) {
+        // The gap cell the user clicked says which month this is: a guess from the file name
+        // never overrides it (the statement's own text still does, as it is the stronger proof).
+        if (guess.month !== null && !(preset !== null && guess.basis === "filename")) {
           month = guess.month;
           basis = guess.basis;
         }
@@ -223,6 +249,9 @@ export function AccountStatementsPanel({
   }
 
   async function replaceWith(old: StatementFile) {
+    if (busy) return;
+    // Busy before the picker opens, so no second picker or import starts while it is up.
+    setBusy(true);
     setReplaceTarget(old);
     try {
       const picked = await open({ multiple: false, directory: false });
@@ -232,7 +261,6 @@ export function AccountStatementsPanel({
         lib.setError(`${baseName(path)} is not a statement file.`);
         return;
       }
-      setBusy(true);
       const result = await storeStatementFile({
         repos,
         sourcePath: path,
@@ -326,6 +354,7 @@ export function AccountStatementsPanel({
             <Button
               variant="secondary"
               icon={<Download size={16} aria-hidden="true" />}
+              disabled={busy}
               onClick={() => onImportStatement(account.id)}
             >
               Import statement
@@ -393,6 +422,11 @@ export function AccountStatementsPanel({
           </>
         ) : null}
 
+        {!lib.loading && lib.files.length === 0 ? (
+          <p className="statement-panel__empty" role="status">
+            No statements yet. Upload files, or pick a month below to add one.
+          </p>
+        ) : null}
         {lib.loading ? (
           <Spinner label="Loading statements" />
         ) : (
@@ -407,6 +441,7 @@ export function AccountStatementsPanel({
 
         {selectedMonth !== null && selectedFiles.length > 0 ? (
           <section
+            ref={monthFilesRef}
             className="statement-month-files"
             aria-label={`${monthLabel(selectedMonth)} statements`}
           >

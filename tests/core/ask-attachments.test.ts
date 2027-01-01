@@ -7,6 +7,7 @@ import {
   buildAttachments,
   canonicalFigure,
   extractAttachmentFigures,
+  imageContextChars,
   type AskAttachment,
 } from "../../src/core/ask-attachments";
 import type {
@@ -111,6 +112,28 @@ describe("buildAttachments", () => {
   });
 });
 
+describe("image size in the context estimate", () => {
+  const image = (chars: number) => "A".repeat(chars);
+
+  it("shrinks the text share by what the images take, more for a larger image", () => {
+    const text = "word ".repeat(4000);
+    const none = buildAttachments([file("t.txt", text)], 4000, 0);
+    const small = buildAttachments([file("t.txt", text, { images: [image(4000)] })], 4000, 0);
+    const big = buildAttachments([file("t.txt", text, { images: [image(400000)] })], 4000, 0);
+    const len = (b: ReturnType<typeof buildAttachments>) => b.content.length;
+    expect(len(small)).toBeLessThan(len(none));
+    expect(len(big)).toBeLessThan(len(small));
+  });
+
+  it("reports nothing extra for a file without images", () => {
+    expect(imageContextChars([])).toBe(0);
+    expect(imageContextChars([image(4000)])).toBeGreaterThan(0);
+    expect(imageContextChars([image(4000), image(4000)])).toBe(
+      2 * imageContextChars([image(4000)]),
+    );
+  });
+});
+
 describe("extractAttachmentFigures", () => {
   it("normalizes by string: plain, comma, dollar, minus and parentheses", () => {
     expect(
@@ -177,6 +200,16 @@ describe("extractAttachmentFigures", () => {
     expect(extractAttachmentFigures("10:45, 10:45:30, 2031-04-09T10:45:00Z")).toEqual([]);
     expect(extractAttachmentFigures("15% 7.5 % .5%")).toEqual([]);
     expect(extractAttachmentFigures("10:45,80.00,15%")).toEqual(["80.00"]);
+  });
+
+  it("reads a trailing minus as a negative amount, with or without comma grouping", () => {
+    const a = extractAttachmentFigures("Fee 45.10- Refund 12.00");
+    expect(a).toContain("-45.10");
+    expect(a).toContain("12.00");
+    expect(a).not.toContain("-12.00");
+    const b = extractAttachmentFigures("Total 1,234.50-");
+    expect(b).toContain("-1234.50");
+    expect(extractAttachmentFigures("rent,45.10-,ok")).toContain("-45.10");
   });
 
   it("reads a range as two positive amounts", () => {

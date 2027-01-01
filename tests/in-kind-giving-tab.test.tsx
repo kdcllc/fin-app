@@ -3,7 +3,6 @@
  * Business Reports "In-kind giving" tab: rows and totals, the Publication 526 note, the empty
  * state, export, and its place between Revenue and 1099. Every name, date and amount is invented.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

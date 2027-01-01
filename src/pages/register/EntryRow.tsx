@@ -84,9 +84,14 @@ export function EntryRow({
 }: EntryRowProps) {
   const errorId = useId();
   const hintId = useId();
+  const noteId = useId();
   const locked = draft.reconciled;
+  /** What a locked field is described by: the hint, and the "other account" note when shown. */
+  const hintRefs = onUnreconcile === undefined ? `${hintId} ${noteId}` : hintId;
   const lockedDescribedBy = (field: string) => {
-    const ids = [invalid(field) ? errorId : undefined, locked ? hintId : undefined].filter(Boolean);
+    const ids = [invalid(field) ? errorId : undefined, locked ? hintRefs : undefined].filter(
+      Boolean,
+    );
     return ids.length > 0 ? ids.join(" ") : undefined;
   };
   const first = columns.first.toLowerCase();
@@ -164,7 +169,7 @@ export function EntryRow({
           ) : locked && draft.otherState === "y" ? (
             <TextInput
               aria-label={`${prefix} transfer`}
-              aria-describedby={hintId}
+              aria-describedby={hintRefs}
               disabled
               value={draft.transferText}
               readOnly
@@ -214,7 +219,12 @@ export function EntryRow({
         <td role="gridcell" />
       </tr>
       {locked && (
-        <tr role="row" className="register-entry register-entry--hint">
+        <tr
+          role="row"
+          className="register-entry register-entry--hint"
+          onKeyDown={onKeyDown}
+          onFocus={onFocus}
+        >
           <td role="gridcell" colSpan={span}>
             <div className="register-entry__hint">
               <span id={hintId}>{showCheck ? RECONCILED_HINT_WITH_CHECK : RECONCILED_HINT}</span>
@@ -223,7 +233,7 @@ export function EntryRow({
                   Need to change the amount or date? Un-reconcile
                 </Button>
               ) : (
-                <span className="register-entry__hint-note">
+                <span id={noteId} className="register-entry__hint-note">
                   Reconciled in another account — un-reconcile it there to change the amount or
                   date.
                 </span>
@@ -260,7 +270,7 @@ export function EntryRow({
                 {locked && (split.reconcileState === "y" || isGhost) ? (
                   <TextInput
                     aria-label={`${label} account`}
-                    aria-describedby={hintId}
+                    aria-describedby={hintRefs}
                     disabled
                     readOnly
                     value={split.accountText}
@@ -294,7 +304,7 @@ export function EntryRow({
                   aria-label={`${label} ${first}`}
                   aria-invalid={amountBad ? true : undefined}
                   aria-describedby={
-                    [amountBad ? errorId : undefined, locked ? hintId : undefined]
+                    [amountBad ? errorId : undefined, locked ? hintRefs : undefined]
                       .filter(Boolean)
                       .join(" ") || undefined
                   }
@@ -309,7 +319,7 @@ export function EntryRow({
                   aria-label={`${label} ${second}`}
                   aria-invalid={amountBad ? true : undefined}
                   aria-describedby={
-                    [amountBad ? errorId : undefined, locked ? hintId : undefined]
+                    [amountBad ? errorId : undefined, locked ? hintRefs : undefined]
                       .filter(Boolean)
                       .join(" ") || undefined
                   }

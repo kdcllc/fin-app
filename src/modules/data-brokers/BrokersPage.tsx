@@ -96,12 +96,15 @@ export function BrokersPage({ repos }: ModulePageProps) {
     setNotice(null);
     setChecking(true);
     let fetchFailed = false;
+    let fetched = false;
     try {
       const next = await refreshCatalog(
         repos,
         async () => {
           try {
-            return await fetchCatalog();
+            const body = await fetchCatalog();
+            fetched = true;
+            return body;
           } catch (e) {
             fetchFailed = true;
             throw e;
@@ -111,7 +114,9 @@ export function BrokersPage({ repos }: ModulePageProps) {
       );
       setPlan(next);
     } catch (e) {
-      setError(refreshErrorText(e, fetchFailed));
+      setError(refreshErrorText(e, fetchFailed, fetched));
+      // The book's list could not be read: tell every page, so the same notice shows everywhere.
+      if (!fetchFailed && !fetched) await reloadCatalog(repos);
     } finally {
       setChecking(false);
     }
@@ -189,7 +194,10 @@ export function BrokersPage({ repos }: ModulePageProps) {
           plan={plan}
           busy={applying}
           onApply={(ids) => void apply(ids)}
-          onClose={() => setPlan(null)}
+          onClose={() => {
+            // Escape or Close must not drop the review while the changes are being applied.
+            if (!applying) setPlan(null);
+          }}
         />
       )}
       {settings !== null && (

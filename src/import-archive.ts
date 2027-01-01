@@ -64,9 +64,14 @@ export interface ArchivedStatementFile {
   sha256: string;
 }
 
+/** The folder listing: the statement files found and what could not be listed (never dropped silently). */
+export interface ArchiveListing {
+  files: ArchivedStatementFile[];
+  /** Unreadable folders, odd names and listing cuts, each as a line of text. */
+  skipped: string[];
+}
+
 /** Lists the statement files in `<book dir>/statements/<account>/` (read-only; never changes files). */
-export async function listStatementArchiveFiles(
-  accountLabel: string,
-): Promise<ArchivedStatementFile[]> {
-  return invoke<ArchivedStatementFile[]>("list_statement_archive_files", { accountLabel });
+export async function listStatementArchiveFiles(accountLabel: string): Promise<ArchiveListing> {
+  return invoke<ArchiveListing>("list_statement_archive_files", { accountLabel });
 }

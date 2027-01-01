@@ -3,7 +3,7 @@
  * A category move or edit on one screen must reach the pages that stay open beside it. A page
  * with an old row would write the old category back on its next save. All values are invented.
  */
-import React, { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

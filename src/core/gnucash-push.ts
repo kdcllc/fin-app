@@ -16,12 +16,14 @@ import type {
   PushSplit,
   PushTransaction,
 } from "./gnucash-push-types";
-import type { PushSourceTransaction } from "./repositories/gnucash-pushes";
+import type { AdoptedLink, PushSourceTransaction } from "./repositories/gnucash-pushes";
 import type { Repositories } from "./index";
 
 /** GnuCash neutral time: the post date never shows a day off in any time zone. */
 const POST_TIME = "10:59:00";
 const CURRENCY_NAMESPACES = new Set(["CURRENCY", "ISO4217"]);
+/** Transaction values are integer cents, so only currencies with a fraction of 100 can be pushed. */
+const CURRENCY_FRACTION = 100;
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -47,11 +49,14 @@ function nowStamp(): string {
 }
 
 /**
- * The default "push from" date: the day after the newest transaction that came from the
- * GnuCash import (`source = 'gnucash'` or an import link without a push link), else 30 days
- * before today.
+ * The default "push from" date: the day after the newest transaction already pushed to this
+ * book (`bookPathHash`); with no pushes to it, the day after the newest transaction that came
+ * from the GnuCash import (`source = 'gnucash'` or an import link without a push link), else 30
+ * days before today.
  */
-export async function pushFromDefault(repos: Repositories): Promise<string> {
+export async function pushFromDefault(repos: Repositories, bookPathHash: string): Promise<string> {
+  const pushed = await repos.gnucashPushes.newestPushedDate(bookPathHash);
+  if (pushed !== null) return addDays(pushed, 1);
   const newest = await repos.gnucashPushes.newestImportedDate();
   return newest === null ? addDays(todayIso(), -30) : addDays(newest, 1);
 }
@@ -76,6 +81,15 @@ function describe(txn: PushSourceTransaction): string {
   return txn.payee_name ?? txn.memo ?? "";
 }
 
+/**
+ * The memo written on a split. The payee becomes the GnuCash description, so the transaction
+ * memo (which `describe` would otherwise drop) goes on each split that has no memo of its own.
+ */
+function splitMemo(txn: PushSourceTransaction, split: { memo: string | null }): string {
+  if (split.memo !== null && split.memo !== "") return split.memo;
+  return txn.payee_name !== null && txn.memo !== null ? txn.memo : "";
+}
+
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
@@ -95,6 +109,25 @@ interface Context {
   bookAccounts: Map<string, GnucashBookAccount>;
   /** `date|guid:value,...` signature of every book transaction. */
   bookSignatures: Set<string>;
+  /** Currency mnemonic -> its fraction (the smallest among the book's accounts in it). */
+  currencyFractions: Map<string, number>;
+}
+
+/**
+ * A currency's fraction as the book's accounts show it. An account may carry a finer SCU, so the
+ * smallest fraction among the accounts in that currency is the currency's own.
+ */
+function currencyFractionsOf(book: GnucashBook): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const a of book.accounts) {
+    if (a.account_type === "ROOT" || !CURRENCY_NAMESPACES.has(a.commodity_namespace)) continue;
+    if (!(a.commodity_fraction > 0)) continue;
+    const known = out.get(a.commodity_mnemonic);
+    if (known === undefined || a.commodity_fraction < known) {
+      out.set(a.commodity_mnemonic, a.commodity_fraction);
+    }
+  }
+  return out;
 }
 
 async function buildContext(repos: Repositories, book: GnucashBook): Promise<Context> {
@@ -110,6 +143,7 @@ async function buildContext(repos: Repositories, book: GnucashBook): Promise<Con
         ),
       ),
     ),
+    currencyFractions: currencyFractionsOf(book),
   };
 }
 
@@ -168,6 +202,12 @@ function classify(txn: PushSourceTransaction, ctx: Context): Verdict {
   if (new Set(mapped.map((a) => a.commodity_mnemonic)).size > 1) {
     return skip("mapped GnuCash accounts use different currencies");
   }
+  const currencyFraction = ctx.currencyFractions.get(mapped[0].commodity_mnemonic);
+  if (currencyFraction !== CURRENCY_FRACTION) {
+    return skip(
+      `currency ${mapped[0].commodity_mnemonic} uses a fraction of ${currencyFraction ?? "unknown"}, not ${CURRENCY_FRACTION}`,
+    );
+  }
   for (let i = 0; i < txn.splits.length; i++) {
     if (toRational(txn.splits[i].amount_cents, mapped[i].commodity_fraction) === null) {
       return skip(`amount cannot be written exactly at ${mapped[i].full_path}'s fraction`);
@@ -188,13 +228,29 @@ function classify(txn: PushSourceTransaction, ctx: Context): Verdict {
 export async function planPush(
   repos: Repositories,
   book: GnucashBook,
-  opts: { pushFrom: string },
+  opts: { pushFrom: string; bookPathHash: string },
 ): Promise<PushCandidate[]> {
   const ctx = await buildContext(repos, book);
   const txns = await repos.gnucashPushes.listSince(opts.pushFrom);
+  const ids = txns.map((t) => t.id);
   const links = new Map(
-    (await repos.gnucashPushes.linksFor(txns.map((t) => t.id))).map((l) => [l.transaction_id, l]),
+    (await repos.gnucashPushes.linksFor(ids, opts.bookPathHash)).map((l) => [l.transaction_id, l]),
   );
+  // A moved or renamed book has a new path hash. A transaction pushed under another hash whose
+  // txn_guid is in this book is already pushed here: adopt it so it is never offered again.
+  const bookGuids = new Set(book.transactions.map((t) => t.txn_guid));
+  const adopted: AdoptedLink[] = [];
+  for (const other of await repos.gnucashPushes.linksInOtherBooks(ids, opts.bookPathHash)) {
+    if (links.has(other.transaction_id) || !bookGuids.has(other.txn_guid)) continue;
+    links.set(other.transaction_id, { ...other, book_path_hash: opts.bookPathHash });
+    adopted.push({
+      transaction_id: other.transaction_id,
+      txn_guid: other.txn_guid,
+      content_hash: other.content_hash,
+      from_push_id: other.push_id,
+    });
+  }
+  if (adopted.length > 0) await repos.gnucashPushes.adoptLinks(opts.bookPathHash, adopted);
   const out: PushCandidate[] = [];
   for (const txn of txns) {
     const link = links.get(txn.id);
@@ -232,6 +288,7 @@ export async function buildPayload(
   repos: Repositories,
   book: GnucashBook,
   transactionIds: number[],
+  bookPathHash: string,
 ): Promise<PushPayload> {
   const ctx = await buildContext(repos, book);
   const txns = await repos.gnucashPushes.listByIds(transactionIds);
@@ -240,7 +297,7 @@ export async function buildPayload(
     if (!found.has(id)) throw new Error(`Transaction ${id} not found`);
   }
   const pushed = new Set(
-    (await repos.gnucashPushes.linksFor([...found])).map((l) => l.transaction_id),
+    (await repos.gnucashPushes.linksFor([...found], bookPathHash)).map((l) => l.transaction_id),
   );
   const enterDate = nowStamp();
   const transactions: PushTransaction[] = [];
@@ -267,7 +324,7 @@ export async function buildPayload(
         valueDenom: 100,
         quantityNum: r.num,
         quantityDenom: r.denom,
-        memo: s.memo ?? "",
+        memo: splitMemo(txn, s),
       };
     });
     const mnemonic = (
@@ -315,7 +372,7 @@ function matchesPayload(
     return key(p.accountGuid, cents, p.memo);
   });
   const have = txn.splits.map((s) =>
-    key(guidByAccount.get(s.account_id), s.amount_cents, s.memo ?? ""),
+    key(guidByAccount.get(s.account_id), s.amount_cents, splitMemo(txn, s)),
   );
   want.sort();
   have.sort();

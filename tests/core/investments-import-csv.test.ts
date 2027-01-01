@@ -6,7 +6,9 @@ import {
   investmentCsvHeaderSignature,
   loadInvestmentCsvMapping,
   parseInvestmentCsv,
+  loadInvestmentCsvMappingChecked,
   saveInvestmentCsvMapping,
+  validateInvestmentCsvMapping,
   type InvestmentCsvMapping,
 } from "../../src/core/investments/import-csv";
 import { openTestDb, type TestDb } from "../support/test-db";
@@ -68,7 +70,7 @@ describe("investment CSV: guess and parse", () => {
       quantity: "10000000",
       amount_cents: -25600,
       fees_cents: 100,
-      line_key: "fitid:A-1001",
+      line_key: "csvid:A-1001",
     });
     expect(by("sell")).toMatchObject({ quantity: "-4000000", amount_cents: 10750 });
     expect(by("dividend")).toMatchObject({ quantity: "0", amount_cents: 320 });
@@ -153,6 +155,78 @@ describe("investment CSV: guess and parse", () => {
       keysA.map((l) => l.line_key),
     );
     expect(earlier.lines.length).toBeGreaterThan(later.lines.length);
+  });
+});
+
+describe("investment CSV: E-items", () => {
+  const header = "Date,Action,Symbol,Quantity,Price,Fees,Amount,ID\n";
+  const mapFor = (text: string, extra: Partial<InvestmentCsvMapping> = {}): InvestmentCsvMapping =>
+    ({ ...guessed(text).mapping, ...extra }) as InvestmentCsvMapping;
+
+  it("E9: amountExcludesFees adds the fee to a buy and takes it off a sell", () => {
+    const text = `${header}2024-05-01,Buy,EXA,2,10.00,1.50,20.00,\n2024-05-02,Sell,EXA,1,12.00,0.50,12.00,\n`;
+    const plain = parseInvestmentCsv(text, mapFor(text));
+    expect(plain.lines.map((l) => l.amount_cents)).toEqual([-2000, 1200]);
+    const on = parseInvestmentCsv(text, mapFor(text, { amountExcludesFees: true }));
+    expect(on.lines.map((l) => l.amount_cents)).toEqual([-2150, 1150]);
+    expect(on.lines.map((l) => l.fees_cents)).toEqual([150, 50]);
+  });
+
+  it("E11: keeps the symbol of interest, fee and cash rows and stages the price of trades", () => {
+    const text = `${header}2024-05-01,Interest,CASHX,,,,1.25,\n2024-05-02,Fee,EXA,,,,2.00,\n2024-05-03,Deposit,CASHX,,,,50.00,\n2024-05-04,Buy,EXA,2,10.25,,20.50,\n`;
+    const p = parseInvestmentCsv(text, mapFor(text));
+    expect(p.lines.map((l) => l.security?.symbol ?? null)).toEqual([
+      "CASHX",
+      "EXA",
+      "CASHX",
+      "EXA",
+    ]);
+    expect(p.prices).toMatchObject([
+      { date: "2024-05-04", price: 10_250_000, source: "import", security: { symbol: "EXA" } },
+    ]);
+    const noPrice = `${header}2024-05-04,Buy,EXA,2,,,20.50,\n`;
+    expect(parseInvestmentCsv(noPrice, mapFor(noPrice)).prices).toBeUndefined();
+  });
+
+  it("E23: a CSV transaction id and an OFX FITID do not share a key", () => {
+    const text = `${header}2024-05-01,Buy,EXA,1,10.00,,10.00,77\n`;
+    const [line] = parseInvestmentCsv(text, mapFor(text)).lines;
+    expect(line.line_key).toBe("csvid:77");
+    expect(line.line_key).not.toBe("fitid:77");
+  });
+
+  it("E12: a malformed saved mapping is ignored with a note, a good one loads", async () => {
+    const t = openTestDb({ newBook: true, modules: ["investments"] });
+    try {
+      const good = mapFor(`${header}2024-05-01,Buy,EXA,1,10.00,,10.00,77\n`);
+      expect(validateInvestmentCsvMapping(good)).toEqual(good);
+      for (const bad of [
+        null,
+        {},
+        { ...good, columns: { ...good.columns, date: "x" } },
+        { ...good, actions: { buy: "explode" } },
+        { ...good, date_format: "YY-MM" },
+        { ...good, number_style: "fr" },
+        { ...good, amountExcludesFees: "yes" },
+      ]) {
+        expect(validateInvestmentCsvMapping(bad)).toBeNull();
+      }
+      await t.repos.bookSettings.set("investments.csvMappings", {
+        sigGood: good,
+        sigBad: { columns: { date: "x" } },
+      });
+      expect((await loadInvestmentCsvMappingChecked(t.repos, "sigGood")).mapping).toEqual(good);
+      const bad = await loadInvestmentCsvMappingChecked(t.repos, "sigBad");
+      expect(bad.mapping).toBeNull();
+      expect(bad.note).toMatch(/could not be read/);
+      expect(await loadInvestmentCsvMapping(t.repos, "sigBad")).toBeNull();
+      expect(await loadInvestmentCsvMappingChecked(t.repos, "none")).toEqual({
+        mapping: null,
+        note: null,
+      });
+    } finally {
+      t.close();
+    }
   });
 });
 

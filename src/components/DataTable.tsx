@@ -38,6 +38,11 @@ export interface DataTableProps<Row> {
   sort?: DataTableSort | null;
   onSortChange?: (sort: DataTableSort | null) => void;
   /**
+   * The rows already come in the order of `sort`: the table shows the sort state but does not
+   * sort them again (a caller that sorts in its own query passes this).
+   */
+  presorted?: boolean;
+  /**
    * Optional checkbox column. Pass `checkedIds` and `onCheckedChange` together; checking never
    * changes the row selection. The header box checks or clears every shown row, and Shift+click
    * checks or clears the range from the last clicked row.
@@ -64,6 +69,7 @@ export function DataTable<Row>({
   className,
   sort,
   onSortChange,
+  presorted = false,
   checkedIds,
   onCheckedChange,
   checkLabel,
@@ -75,8 +81,11 @@ export function DataTable<Row>({
   const sortColumn = activeSort ? columns.find((c) => c.id === activeSort.columnId) : undefined;
   const sortValue = sortColumn?.sortValue;
   const sortedRows = useMemo(
-    () => (sortValue && activeSort ? sortRows(allRows, sortValue, activeSort.direction) : allRows),
-    [allRows, sortValue, activeSort],
+    () =>
+      !presorted && sortValue && activeSort
+        ? sortRows(allRows, sortValue, activeSort.direction)
+        : allRows,
+    [allRows, sortValue, activeSort, presorted],
   );
   const rows = sortedRows;
 

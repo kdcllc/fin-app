@@ -384,62 +384,112 @@ fn is_listed_extension(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Result of a folder listing: the files found and what could not be read (never silent).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveListing {
+    pub files: Vec<ArchivedStatementFile>,
+    /// One human-readable line per unreadable folder, non-UTF-8 name, unreadable file or cap hit.
+    pub skipped: Vec<String>,
+}
+
 /// Read-only listing of `<book dir>/statements/<account>/<YYYY>/` statement files.
 pub(crate) fn list_archive_files(
     book_dir: &Path,
     account_label: &str,
-) -> Result<Vec<ArchivedStatementFile>, String> {
+) -> Result<ArchiveListing, String> {
+    list_archive_files_capped(book_dir, account_label, MAX_LISTED_FILES)
+}
+
+/// Like `list_archive_files` with an explicit cap. Names are gathered and sorted first and at
+/// most `cap` files are hashed, so a huge folder costs no more than the cap.
+pub(crate) fn list_archive_files_capped(
+    book_dir: &Path,
+    account_label: &str,
+    cap: usize,
+) -> Result<ArchiveListing, String> {
     let dir = book_dir
         .join("statements")
         .join(sanitize_component(account_label));
     let entries = match fs::read_dir(&dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ArchiveListing::default()),
         Err(e) => return Err(format!("cannot read archive folder {}: {e}", dir.display())),
     };
-    let mut out: Vec<ArchivedStatementFile> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut found: Vec<(String, String, i32)> = Vec::new(); // (path, name, year)
     for entry in entries.flatten() {
         if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             continue;
         }
-        let Some(year) = entry.file_name().to_str().and_then(year_from_folder_name) else {
+        let Some(folder) = entry.file_name().to_str().map(str::to_string) else {
+            skipped.push(format!(
+                "folder with a non-UTF-8 name under {}",
+                dir.display()
+            ));
             continue;
         };
-        let Ok(files) = fs::read_dir(entry.path()) else {
+        let Some(year) = year_from_folder_name(&folder) else {
             continue;
+        };
+        let files = match fs::read_dir(entry.path()) {
+            Ok(f) => f,
+            Err(e) => {
+                skipped.push(format!(
+                    "cannot read folder {}: {e}",
+                    entry.path().display()
+                ));
+                continue;
+            }
         };
         for file in files.flatten() {
             if !file.file_type().map(|t| t.is_file()).unwrap_or(false) {
                 continue;
             }
             let Some(name) = file.file_name().to_str().map(str::to_string) else {
+                skipped.push(format!(
+                    "file with a non-UTF-8 name in {}",
+                    entry.path().display()
+                ));
                 continue;
             };
             if name.starts_with('.') || !is_listed_extension(&name) {
                 continue;
             }
-            let path = file.path();
-            let Ok(sha256) = sha256_file(&path) else {
-                continue;
-            };
-            out.push(ArchivedStatementFile {
-                path: path.to_string_lossy().into_owned(),
+            found.push((file.path().to_string_lossy().into_owned(), name, year));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    if found.len() > cap {
+        skipped.push(format!(
+            "{} files beyond the first {cap} were not listed",
+            found.len() - cap
+        ));
+        found.truncate(cap);
+    }
+    let mut out: Vec<ArchivedStatementFile> = Vec::new();
+    for (path, name, year) in found {
+        match sha256_file(Path::new(&path)) {
+            Ok(sha256) => out.push(ArchivedStatementFile {
+                path,
                 name,
                 year,
                 sha256,
-            });
+            }),
+            Err(e) => skipped.push(format!("cannot read {path}: {e}")),
         }
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    out.truncate(MAX_LISTED_FILES);
-    Ok(out)
+    Ok(ArchiveListing {
+        files: out,
+        skipped,
+    })
 }
 
 #[tauri::command(async)]
 pub fn list_statement_archive_files(
     state: State<'_, OpenBookState>,
     account_label: String,
-) -> Result<Vec<ArchivedStatementFile>, String> {
+) -> Result<ArchiveListing, String> {
     let shared = match db::book_kind(&state).map_err(|e| e.to_string())? {
         Some((BookKind::Shared { shared_path }, _)) => Some(shared_path),
         _ => None,
@@ -476,8 +526,8 @@ mod tests {
     #[test]
     fn sanitize_replaces_and_trims() {
         assert_eq!(
-            sanitize_component("Chase/Checking: 1234"),
-            "Chase_Checking_ 1234"
+            sanitize_component("Harborview/Checking: 1234"),
+            "Harborview_Checking_ 1234"
         );
         assert_eq!(sanitize_component("  .. x ..  "), "x");
         assert_eq!(sanitize_component(".."), "Unassigned");
@@ -517,10 +567,10 @@ mod tests {
         let root = temp_dir("copy");
         let src = write(&root, "stmt.csv", "a,b\n1,2\n");
         let book_dir = root.join("book");
-        let r = archive_file(&book_dir, &src, "Chase/Checking", 2026, None).unwrap();
+        let r = archive_file(&book_dir, &src, "Harborview/Checking", 2026, None).unwrap();
         let expected = book_dir
             .join("statements")
-            .join("Chase_Checking")
+            .join("Harborview_Checking")
             .join("2026")
             .join("stmt.csv");
         assert_eq!(PathBuf::from(&r.archived_path), expected);
@@ -756,7 +806,7 @@ mod tests {
             );
         }
         assert!(validate_target_name(&"a".repeat(200)).is_ok());
-        assert!(validate_target_name("Chase 2024-01.pdf").is_ok());
+        assert!(validate_target_name("Harborview 2024-01.pdf").is_ok());
         assert!(validate_target_name("a..b.pdf").is_ok());
         let root = temp_dir("target-bad");
         let src = write(&root, "a.csv", "x");
@@ -791,7 +841,7 @@ mod tests {
         write(&acct.join("2026"), "b.PDF", "bbb");
         write(&acct.join("2025"), "a.csv", "aaa");
         write(&acct.join("2025"), "c.txt", "ccc");
-        let got = list_archive_files(&root, "Test Acct").unwrap();
+        let got = list_archive_files(&root, "Test Acct").unwrap().files;
         assert_eq!(got.len(), 3);
         assert_eq!(got[0].name, "a.csv");
         assert_eq!(got[0].year, 2025);
@@ -809,7 +859,7 @@ mod tests {
     #[test]
     fn list_missing_folder_is_empty_and_not_created() {
         let root = temp_dir("list-missing");
-        assert!(list_archive_files(&root, "Nope").unwrap().is_empty());
+        assert!(list_archive_files(&root, "Nope").unwrap().files.is_empty());
         assert!(!root.join("statements").join("Nope").exists());
         let _ = fs::remove_dir_all(root);
     }
@@ -832,7 +882,7 @@ mod tests {
         write(&y, "keep.qfx", "k");
         #[cfg(unix)]
         std::os::unix::fs::symlink(y.join("keep.qfx"), y.join("link.pdf")).unwrap();
-        let got = list_archive_files(&root, "Acct").unwrap();
+        let got = list_archive_files(&root, "Acct").unwrap().files;
         let names: Vec<_> = got.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, vec!["keep.qfx"]);
         let _ = fs::remove_dir_all(root);
@@ -842,9 +892,9 @@ mod tests {
     fn list_matches_archive_file_label_sanitization() {
         let root = temp_dir("list-label");
         let src = write(&root, "in.pdf", "invented body");
-        let label = "Chase/Checking: 1234";
+        let label = "Harborview/Checking: 1234";
         let archived = archive_file(&root, &src, label, 2025, None).unwrap();
-        let got = list_archive_files(&root, label).unwrap();
+        let got = list_archive_files(&root, label).unwrap().files;
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].sha256, archived.sha256);
         assert_eq!(got[0].year, 2025);
@@ -861,6 +911,51 @@ mod tests {
         list_archive_files(&root, "Acct").unwrap();
         list_archive_files(&root, "Other").unwrap();
         assert_eq!(before, snapshot(&root));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn list_caps_before_hashing_and_reports_the_cut() {
+        let root = temp_dir("list-cap");
+        let y = root.join("statements").join("Acct").join("2025");
+        fs::create_dir_all(&y).unwrap();
+        for i in 0..5 {
+            write(&y, &format!("s{i}.csv"), &format!("body {i}"));
+        }
+        let got = list_archive_files_capped(&root, "Acct", 3).unwrap();
+        assert_eq!(got.files.len(), 3);
+        let names: Vec<_> = got.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["s0.csv", "s1.csv", "s2.csv"]);
+        assert_eq!(got.skipped.len(), 1);
+        assert!(got.skipped[0].contains("2 files beyond the first 3"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_reports_unreadable_folders_and_non_utf8_names() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("list-skip");
+        let acct = root.join("statements").join("Acct");
+        let good = acct.join("2025");
+        let locked = acct.join("2024");
+        fs::create_dir_all(&good).unwrap();
+        fs::create_dir_all(&locked).unwrap();
+        write(&good, "ok.csv", "ok");
+        write(&locked, "hidden.csv", "x");
+        let bad_name = std::ffi::OsStr::from_bytes(b"bad\xff.csv");
+        fs::write(good.join(bad_name), "x").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let got = list_archive_files(&root, "Acct").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(got.files.len(), 1);
+        assert_eq!(got.files[0].name, "ok.csv");
+        assert!(got.skipped.iter().any(|m| m.contains("non-UTF-8")));
+        // A process that ignores directory permissions (root) reads the folder without error.
+        let is_root =
+            fs::read_dir(&locked).is_ok() && got.files.len() == 1 && got.skipped.len() == 1;
+        assert!(got.skipped.len() == 2 || is_root);
         let _ = fs::remove_dir_all(root);
     }
 }

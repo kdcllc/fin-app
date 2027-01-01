@@ -23,8 +23,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+DEFAULT_STACKS=0
 if [ -z "$STACKS" ]; then
+  DEFAULT_STACKS=1
   STACKS="$(bash "$SD_SCRIPTS/detect.sh" . 2>/dev/null | sed -n 's/.*"stacks":\[\([^]]*\)\].*/\1/p' | tr -d '" ' | tr ',' ' ')"
+fi
+# `layout` is a pseudo-stack: default runs include it when design/layout.txt exists.
+if [ "$DEFAULT_STACKS" = 1 ] && [ -f design/layout.txt ] && [ -f "$SD_SCRIPTS/layout.sh" ]; then
+  STACKS="$STACKS layout"
 fi
 if [ -z "$(echo $STACKS)" ]; then
   echo "software-design: baseline: no stacks detected" >&2
@@ -48,23 +54,31 @@ fi
 
 # Collect every stack's raw fingerprint lines (stack TAB tool|rule|path|message).
 : >"$TMP/all"
+: >"$TMP/skipped"
 for s in $STACKS; do
-  if [ ! -f "$SD_SCRIPTS/stacks/$s.sh" ]; then
-    echo "software-design: baseline: no adapter for $s" >&2
-    exit 1
+  if [ "$s" = layout ]; then
+    bash "$SD_SCRIPTS/layout.sh" fingerprints >"$TMP/fp.$s" 2>"$TMP/err.$s" </dev/null
+  else
+    if [ ! -f "$SD_SCRIPTS/stacks/$s.sh" ]; then
+      echo "software-design: baseline: no adapter for $s" >&2
+      exit 1
+    fi
+    (
+      # reason: library path is resolved at run time
+      # shellcheck disable=SC1090
+      . "$SD_SCRIPTS/stacks/$s.sh" || exit 1
+      declare -F "sd_${s}_fingerprints" >/dev/null || exit 1
+      "sd_${s}_fingerprints"
+    ) >"$TMP/fp.$s" 2>"$TMP/err.$s" </dev/null
   fi
-  (
-    # shellcheck disable=SC1090
-    . "$SD_SCRIPTS/stacks/$s.sh" || exit 1
-    declare -F "sd_${s}_fingerprints" >/dev/null || exit 1
-    "sd_${s}_fingerprints"
-  ) >"$TMP/fp.$s" 2>"$TMP/err.$s" </dev/null
   rc=$?
   if [ "$rc" != 0 ]; then
     echo "software-design: baseline: fingerprints failed for $s (exit $rc)" >&2
     exit 1
   fi
   awk -v s="$s" 'NF { print s "\t" $0 }' "$TMP/fp.$s" >>"$TMP/all"
+  # `software-design: skipped-tool <tool>: <reason>` -> `<stem>: <reason>`
+  sed -n "s/^software-design: skipped-tool \([^:]*: .*\)$/$s-\1/p" "$TMP/err.$s" >>"$TMP/skipped"
 done
 
 # fp_lines FILE TOOL: that tool's fingerprints -> normalized section 7 lines.
@@ -93,11 +107,20 @@ if [ "$HOTSPOTS" = 1 ]; then
   exit 0
 fi
 
+# skipped STEM: the tool behind it did not run, so neither its file nor its count is written.
+skipped() {
+  awk -v k="$1:" '$1 == k { f = 1 } END { exit !f }' "$TMP/skipped"
+}
+
 # Write the baseline files and counts.txt.
 mkdir -p "$BL" || exit 1
 if [ "$FORCE" = 1 ]; then
   for s in $STACKS; do
-    for f in "$BL/$s"-*.txt; do [ -f "$f" ] && rm -f "${f:?}"; done
+    for f in "$BL/$s"-*.txt; do
+      [ -f "$f" ] || continue
+      b="${f##*/}"
+      skipped "${b%.txt}" || rm -f "${f:?}"
+    done
   done
 fi
 : >"$TMP/newcounts"
@@ -106,25 +129,45 @@ for s in $STACKS; do
     LC_ALL=C sort -u >"$TMP/tools.$s"
   while IFS= read -r tool; do
     [ -n "$tool" ] || continue
+    skipped "$s-$tool" && continue
     awk -F'\t' -v s="$s" '$1 == s' "$TMP/all" >"$TMP/in"
     fp_lines "$TMP/in" "$tool" >"$BL/$s-$tool.txt"
-    echo "$tool $(wc -l <"$BL/$s-$tool.txt" | tr -d ' ')" >>"$TMP/newcounts"
+    echo "$s-$tool $(wc -l <"$BL/$s-$tool.txt" | tr -d ' ')" >>"$TMP/newcounts"
   done <"$TMP/tools.$s"
 done
 # Empty per-stack marker: a zero-violation baseline still counts as existing (not a .txt file).
 for s in $STACKS; do : >"$BL/$s.baselined"; done
-# Keep counts for tools that still have a baseline file and were not rewritten in this run.
+# Keep counts (keyed by baseline file stem) for baseline files not rewritten in this run. A legacy
+# `<tool> N` line is carried onto every other stem of a tool this run wrote (contract section 7
+# partial-write rule) and dropped; with no stem of that tool written it is kept unchanged.
 : >"$TMP/keep"
 if [ -f "$BL/counts.txt" ]; then
   for f in "$BL"/*-*.txt; do
     [ -f "$f" ] || continue
     b="${f##*/}"; b="${b%.txt}"; t="${b#*-}"
-    awk -v t="$t" '$1 == t' "$BL/counts.txt" >>"$TMP/keep"
+    if awk -v k="$b" '$1 == k { f = 1 } END { exit !f }' "$TMP/newcounts"; then continue; fi
+    old="$(awk -v k="$b" '$1 == k { print $2 }' "$BL/counts.txt")"
+    if [ -n "$old" ]; then echo "$b $old" >>"$TMP/keep"; continue; fi
+    leg="$(awk -v k="$t" '$1 == k { print $2 }' "$BL/counts.txt")"
+    [ -n "$leg" ] || continue
+    if awk -v t="$t" '{ i = index($1, "-"); if (substr($1, i + 1) == t) f = 1 } END { exit !f }' "$TMP/newcounts"; then
+      echo "$b $leg" >>"$TMP/keep"
+    else
+      echo "$t $leg" >>"$TMP/keep"
+    fi
   done
+fi
+# a skipped stem with a counts line but no baseline file keeps that line too
+if [ -f "$BL/counts.txt" ]; then
+  while read -r stem _; do
+    stem="${stem%:}"
+    [ -f "$BL/$stem.txt" ] || awk -v k="$stem" '$1 == k' "$BL/counts.txt" >>"$TMP/keep"
+  done <"$TMP/skipped"
 fi
 cat "$TMP/keep" "$TMP/newcounts" | LC_ALL=C sort -u >"$TMP/counts.out"
 awk '{ last[$1] = $2 } END { for (t in last) print t, last[t] }' "$TMP/counts.out" | LC_ALL=C sort >"$BL/counts.txt"
 
+sed 's/^/software-design: baseline: skipped /' "$TMP/skipped" >&2
 if [ "$FORCE" = 1 ]; then
   echo "software-design: baseline replaced with --force; counts may have risen, commit it, ratchet compares against HEAD and exits 2 until then"
 fi

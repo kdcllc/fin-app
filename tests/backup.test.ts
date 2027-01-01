@@ -49,6 +49,8 @@ const SAMPLE_BACKUP: BackupInfo = {
 function baseSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
     bookPath: "/tmp/fin-app/fin-app.db",
+    bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { ...DEFAULT_BACKUPS },
     ...overrides,

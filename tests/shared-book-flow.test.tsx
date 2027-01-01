@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -36,21 +35,19 @@ const reposStub: Repositories = {
     listAccounts: vi.fn(async () => []),
     sumSplitsByAccount: vi.fn(async () => []),
   } as unknown as Repositories["ledger"],
-  payees: { list: vi.fn(async () => []) } as Repositories["payees"],
-  payments: { list: vi.fn(async () => []) } as Repositories["payments"],
+  payees: { list: vi.fn(async () => []) } as unknown as Repositories["payees"],
+  payments: { list: vi.fn(async () => []) } as unknown as Repositories["payments"],
   recurringBills: {
     list: vi.fn(async () => []),
     listSuggestionDismissals: vi.fn(async () => []),
-  } as Repositories["recurringBills"],
+  } as unknown as Repositories["recurringBills"],
   statements: {
     latestStatementBalance: vi.fn(async () => null),
     listImports: vi.fn(async () => []),
   } as unknown as Repositories["statements"],
   batch: vi.fn(async () => []),
-  withTransaction: vi.fn(async (work: (repos: Repositories) => Promise<unknown>) =>
-    work(reposStub),
-  ),
-};
+  withTransaction: async <T,>(work: (repos: Repositories) => Promise<T>) => work(reposStub),
+} as unknown as Repositories;
 const dbStub = {} as Database;
 const openBookMock = vi.fn<(path: string) => Promise<{ db: Database; repos: typeof reposStub }>>(
   async () => ({ db: dbStub, repos: reposStub }),
@@ -164,6 +161,7 @@ describe("shared book flow from a real-shaped state", () => {
     persistedSettings = {
       bookPath: SHARED_PATH,
       bookMode: "shared",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
     };

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { Button, Card, EmptyState } from "../../components";
 import type { Repositories } from "../../core";
+import { isStatementAccount } from "../import-hub/statement-helpers";
 import { AccountStatementsPanel } from "../statement-library/AccountStatementsPanel";
 import { buildStatementRows, type StatementsCardRow } from "./statement-rows";
 import { MONTH_NAMES } from "../statement-library/use-statement-library";
@@ -39,8 +40,11 @@ export function StatementsCard({ repos, onUpload, today }: StatementsCardProps) 
           repos.ledger.listAccounts(),
         ]);
         if (!live) return;
-        const names = new Map(accounts.map((a) => [a.id, a.name]));
-        setRows(buildStatementRows(files, names, today ?? new Date()));
+        // Only bank, cash, savings and card accounts: a file filed under any other account
+        // (an expense or a loan) is not a monthly statement to track.
+        const eligible = accounts.filter(isStatementAccount);
+        const names = new Map(eligible.map((a) => [a.id, a.name]));
+        setRows(buildStatementRows(files, names, today ?? new Date(), new Set(names.keys())));
         setFailed(false);
       } catch {
         if (live) setFailed(true);
@@ -74,7 +78,7 @@ export function StatementsCard({ repos, onUpload, today }: StatementsCardProps) 
       ) : (
         <ul className="dash-statements" aria-label="Accounts with stored statements">
           {rows.map((row) => (
-            <li key={row.accountId} className="dash-statements__row">
+            <li key={row.accountId} className="dash-statements__row statement-card-row">
               <Button
                 size="sm"
                 variant="ghost"

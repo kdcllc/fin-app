@@ -86,7 +86,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 2, 15, 12, 0, 0));
   t = openTestDb();
-  forgetChat(t.repos);
+  forgetChat();
   const biz = await createBusiness(t.repos, { name: "Acme" });
   businessId = biz.id;
   const c = await createCustomer(t.repos, {
@@ -352,7 +352,7 @@ describe("chat business action cards", () => {
     );
     cleanup();
     await t.db.execute("UPDATE businesses SET archived = 1 WHERE id = ?", [businessId]);
-    forgetChat(t.repos);
+    forgetChat();
     provider = new FakeProvider([{ events: [{ kind: "token", text: "ok2" }], content: "ok2" }]);
     const without = await ask("hello again");
     await without.root.findByText("ok2");

@@ -33,6 +33,11 @@
   color: var(--color-text-muted);
 }
 
+.statement-panel__empty {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
 .statement-dropzone {
   padding: var(--space-3);
   border: 1px dashed var(--color-border);
@@ -56,10 +61,12 @@
   font-size: var(--text-md, 1rem);
 }
 
+/* Twelve months stay on one line (no wrap at 900 px); a narrower panel scrolls sideways. */
 .statement-grid__cells {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: repeat(12, minmax(3.75rem, 1fr));
+  gap: var(--space-1);
+  overflow-x: auto;
 }
 
 .statement-cell {
@@ -67,8 +74,9 @@
   flex-direction: column;
   justify-content: space-between;
   gap: var(--space-1);
+  min-width: 0;
   min-height: 3.5rem;
-  padding: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -86,8 +94,10 @@ button.statement-cell {
   border-width: 2px;
 }
 
+/* Selected: an accent border drawn inside the cell, so it never looks like the focus ring. */
 .statement-cell--stored[aria-pressed="true"] {
-  outline: 2px solid var(--color-focus, currentColor);
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
 }
 
 .statement-cell--gap {
@@ -101,8 +111,15 @@ button.statement-cell {
 }
 
 .statement-cell:focus-visible {
-  outline: 2px solid var(--color-focus, currentColor);
+  outline: 2px solid var(--color-focus-ring, currentColor);
   outline-offset: 2px;
+}
+
+.statement-cell__badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .statement-cell__month {
@@ -216,5 +233,35 @@ button.statement-cell {
 @media (prefers-reduced-motion: reduce) {
   .statement-cell {
     transition: none;
+  }
+}
+
+/* Import history: headers wrap instead of being cut off at narrow widths. */
+.statements-history .ui-table th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: bottom;
+}
+
+/* Dashboard Statements card: name button, latest month and missing count line up in columns. */
+.dash-statements__row.statement-card-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1.4fr) minmax(7rem, 1fr) minmax(8rem, 1.2fr);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.statement-card-row > button {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 40rem) {
+  .dash-statements__row.statement-card-row {
+    grid-template-columns: 1fr;
   }
 }

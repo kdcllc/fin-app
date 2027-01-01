@@ -11,9 +11,9 @@ import {
   type AccountStatement,
   type LedgerAccount,
   type PdfGateResult,
-  type PdfImportMeta,
   type StatementLine,
 } from "../../src/core";
+import type { PdfImportMeta } from "../../src/core/statement-types";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;

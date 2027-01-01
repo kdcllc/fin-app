@@ -340,8 +340,8 @@ describe("readAskFile pdf", () => {
 });
 
 describe("readAskFile images", () => {
-  it("becomes base64 when vision is available, any of png/jpg/jpeg/webp", async () => {
-    for (const n of ["a.png", "a.JPG", "a.jpeg", "a.webp"]) {
+  it("becomes base64 when vision is available, any of png/jpg/jpeg", async () => {
+    for (const n of ["a.png", "a.JPG", "a.jpeg"]) {
       const r = await read(
         `/p/${n}`,
         { visionAvailable: true },
@@ -352,6 +352,24 @@ describe("readAskFile images", () => {
         expect(r.attachment.kind).toBe("image");
         expect(r.attachment.images).toEqual(["AQID"]);
         expect(r.attachment.text).toBeNull();
+      }
+    }
+  });
+  it("refuses a WebP by extension or by content, with the way out", async () => {
+    const webp = Uint8Array.from([
+      ...[0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4],
+      ...[0x57, 0x45, 0x42, 0x50, 9, 9],
+    ]);
+    for (const [n, bytes] of [
+      ["a.webp", Uint8Array.from([1, 2, 3])],
+      ["b.png", webp],
+    ] as const) {
+      const r = await read(`/p/${n}`, { visionAvailable: true }, deps({ bytes }));
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.message).toContain("WebP");
+        expect(r.message).toContain("PNG or JPEG");
+        expect(r.message).not.toContain("/p/");
       }
     }
   });

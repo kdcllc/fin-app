@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   addHolding,
   createBrokerageAccount,
+  holdings,
   recordBuy,
   recordCashTransfer,
+  recordSell,
   netWorth,
 } from "../../src/core";
 import { netWorthDates } from "../../src/core/investments/reports/net-worth";
@@ -114,12 +116,93 @@ describe("netWorth", () => {
   });
 
   it("values a holding without any price at cost and flags it", async () => {
-    const { c } = await makeBook();
-    await t.repos.commodities.create({ kind: "stock", name: "ZZZ Inc", symbol: "ZZZ" });
-    void c;
+    await makeBook();
     const [point] = (await netWorth(t.repos, { months: 1, endDate: "2025-01-31" })).points;
     // Jan 31: no price at all, so AAA is at its 1,000.00 cost.
     expect(point).toMatchObject({ assets_cents: 500_000 + 400_000 + 100_000, flagged: 1 });
+  });
+
+  it("rejects an invalid end date (IR-F8)", async () => {
+    t = openTestDb({ newBook: true, modules: ["investments"] });
+    for (const bad of ["not-a-date", "2025-13-01", "2025-02-30", ""]) {
+      await expect(netWorth(t.repos, { months: 2, endDate: bad })).rejects.toThrow(/valid date/);
+    }
+    await expect(netWorth(t.repos, { months: 1, endDate: "2024-02-29" })).resolves.toBeDefined();
+  });
+
+  it("values every date from one cumulative read and matches a buy-then-sell history (IR-F7)", async () => {
+    const { h } = await makeBook();
+    await recordSell(t.repos, {
+      holdingAccountId: h.id,
+      date: "2025-03-05",
+      quantity: 4 * SH,
+      proceedsCents: 50_000,
+    });
+    const report = await netWorth(t.repos, { months: 3, endDate: "2025-03-15" });
+    // Jan 31: 10 sh unpriced at cost 1,000.00; Feb 28: 10 sh at 12.00; Mar 15: 6 sh at the
+    // Feb 28 price (stale) = 720.00, with cost-basis cash of 4,000.00 + 500.00 proceeds.
+    expect(report.points.map((p) => p.assets_cents)).toEqual([
+      500_000 + 400_000 + 100_000,
+      500_000 + 400_000 + 120_000,
+      500_000 + 450_000 + 72_000,
+    ]);
+    expect(report.points.map((p) => p.flagged)).toEqual([1, 0, 1]);
+  });
+
+  it("counts the holding of an archived account that still has a balance (IR-F5)", async () => {
+    const { h } = await makeBook();
+    await t.repos.ledger.updateAccount(h.id, { archived: true });
+    const [point] = (await netWorth(t.repos, { months: 1, endDate: "2025-02-28" })).points;
+    expect(point!.assets_cents).toBe(1_020_000);
+  });
+
+  it("does not flag a fully sold holding that has no price (IR-F9)", async () => {
+    const { h } = await makeBook();
+    await recordSell(t.repos, {
+      holdingAccountId: h.id,
+      date: "2025-03-01",
+      quantity: 10 * SH,
+      proceedsCents: 130_000,
+    });
+    const [point] = (await netWorth(t.repos, { months: 1, endDate: "2025-03-15" })).points;
+    expect(point!.flagged).toBe(0);
+  });
+
+  it("values a raw sale of an unpriced holding like the per-date path (no negative value)", async () => {
+    const { h } = await makeBook();
+    const equity = (await t.repos.ledger.getSystemAccount("opening_balances"))!;
+    // Raw sale: no lots consumed; 13 proceeds-worth of cents leave the holding account.
+    await t.repos.ledger.insertTransaction({
+      date: "2025-01-20",
+      memo: "Sample raw sale",
+      splits: [
+        { account_id: h.id, amount_cents: -130_000, quantity: -10 * SH },
+        { account_id: equity.id, amount_cents: 130_000 },
+      ],
+    });
+    const [after] = (await netWorth(t.repos, { months: 1, endDate: "2025-01-31" })).points;
+    // Jan 31 has no price: fully sold holding is worth 0, not -30,000; cash 900,000 stays.
+    expect(after!.assets_cents).toBe(500_000 + 400_000);
+  });
+
+  it("values a partial raw sale of an unpriced holding at the lot-replay cost", async () => {
+    const { h } = await makeBook();
+    const equity = (await t.repos.ledger.getSystemAccount("opening_balances"))!;
+    await t.repos.ledger.insertTransaction({
+      date: "2025-01-20",
+      memo: "Sample partial raw sale",
+      splits: [
+        { account_id: h.id, amount_cents: -60_000, quantity: -4 * SH },
+        { account_id: equity.id, amount_cents: 60_000 },
+      ],
+    });
+    const [point] = (await netWorth(t.repos, { months: 1, endDate: "2025-01-31" })).points;
+    const replay = (await holdings(t.repos, { asOf: "2025-01-31" })).find(
+      (p) => p.accountId === h.id,
+    )!;
+    expect(replay.quantity).toBe(6 * SH);
+    expect(point!.assets_cents).toBe(500_000 + 400_000 + replay.costBasisCents);
+    expect(replay.costBasisCents).toBeGreaterThanOrEqual(0);
   });
 
   it("returns zeros for an empty book", async () => {

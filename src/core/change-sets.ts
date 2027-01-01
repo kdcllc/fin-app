@@ -404,12 +404,15 @@ async function applyOne(
   const transaction = await repos.ledger.getTransaction(item.transaction_id);
   if (transaction === null) return "changed";
   const splits = orderedSplits(transaction);
+  // A stale item on a transaction with a reconciled split says so: the person must unreconcile
+  // it first, whatever else moved.
+  const stale: Outcome = splits.some((sp) => sp.reconcile_state === "y") ? "reconciled" : "changed";
   let at = -1;
   if (SPLIT_KINDS.includes(item.kind)) {
     at = item.split_index ?? -1;
-    if (at < 0 || at >= splits.length) return "changed";
+    if (at < 0 || at >= splits.length) return stale;
     const guard = (from as { guard: SplitGuard }).guard;
-    if (!sameGuard(guard, guardOf(transaction, at))) return "changed";
+    if (!sameGuard(guard, guardOf(transaction, at))) return stale;
   }
 
   if (item.kind === "reconcile_mark") {
@@ -427,11 +430,11 @@ async function applyOne(
   const next = toNewTransaction(transaction);
   switch (item.kind) {
     case "recategorize_split": {
-      if (splits[at].account_id !== (from as RecategorizeSplitPayload).account_id) return "changed";
+      if (splits[at].account_id !== (from as RecategorizeSplitPayload).account_id) return stale;
       // Both directions: the account the split moves onto must still be usable (an undo onto a
       // closed or placeholder account would otherwise fail inside the ledger, not as stale).
       const target = await repos.ledger.getAccount((to as RecategorizeSplitPayload).account_id);
-      if (target === null || target.archived || target.placeholder) return "changed";
+      if (target === null || target.archived || target.placeholder) return stale;
       next.splits[at].account_id = (to as RecategorizeSplitPayload).account_id;
       break;
     }
@@ -440,7 +443,7 @@ async function applyOne(
       const toMemo = (to as EditTransactionMemoPayload).memo;
       const exact = fromMemo === transaction.memo;
       if (!exact && !memoMatchesBook(fromMemo, transaction.memo, transaction.check_number)) {
-        return "changed";
+        return stale;
       }
       if (committing) {
         // Commit. Clean the written memo only when the stored memo matched through the removed
@@ -466,12 +469,12 @@ async function applyOne(
       break;
     }
     case "edit_split_memo": {
-      if (splits[at].memo !== (from as EditSplitMemoPayload).memo) return "changed";
+      if (splits[at].memo !== (from as EditSplitMemoPayload).memo) return stale;
       next.splits[at].memo = (to as EditSplitMemoPayload).memo;
       break;
     }
     case "set_payee": {
-      if (transaction.payee_id !== (from as SetPayeePayload).payee_id) return "changed";
+      if (transaction.payee_id !== (from as SetPayeePayload).payee_id) return stale;
       const target = to as SetPayeePayload;
       let payeeId = target.payee_id;
       if (committing && payeeId === null && target.payee_name !== null) {
@@ -480,7 +483,7 @@ async function applyOne(
         const existing = (await repos.payees.list({ includeArchived: true }))
           .filter((p) => p.name.trim().toLowerCase() === wanted)
           .sort((a, b) => Number(a.archived) - Number(b.archived) || a.id - b.id)[0];
-        if (existing?.archived) return "changed";
+        if (existing?.archived) return stale;
         const created = existing ?? (await repos.payees.insert({ name: target.payee_name }));
         payeeId = created.id;
         await repos.changeSets.setItemAfter(item.id, {
@@ -492,7 +495,7 @@ async function applyOne(
       break;
     }
     default:
-      return "changed";
+      return stale;
   }
   try {
     await updateTransaction(repos.ledger, transaction.id, next);

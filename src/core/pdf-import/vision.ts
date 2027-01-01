@@ -2,7 +2,7 @@
  * Vision assembly: turns a raw vision read into a statement for a chosen kind, locally and
  * without a model call. Money is integer cents; no SQL, no I/O.
  */
-import { fnv1a64, parseStatementMoney, runPdfGate } from "../pdf-statement";
+import { fnv1a64, parseStatementMoney, runPdfGate, type SignedPdfGate } from "../pdf-statement";
 import type { PdfGateResult, PdfLayout, PdfParseOutcome } from "../pdf-types";
 import { sectionDirection, writtenSign } from "../statement-direction";
 import type { AccountStatement, StatementLine, UnparsedLine } from "../statement-types";
@@ -109,13 +109,14 @@ function visionLines(items: readonly VisionItem[], useSections: boolean): Statem
 }
 
 /**
- * The sign kind an outcome was read with. A vision read that failed its checks has no layout; its
- * balance equation then shows the kind (a card subtracts the transactions from the amount owed).
+ * The sign kind an outcome was read with. A vision read that failed its checks has no layout; the
+ * gate then carries the kind it was worked out with (`SignedPdfGate.sign`), never read back from
+ * the text of a check.
  */
 function outcomeSign(outcome: PdfParseOutcome): StatementKind {
   if (outcome.layout !== null) return outcome.layout.sign;
-  const detail = outcome.gate?.checks.find((c) => c.id === "balance_equation")?.detail ?? "";
-  return detail.includes(" - transactions ") ? "card" : "bank";
+  const sign = (outcome.gate as Partial<SignedPdfGate> | null)?.sign;
+  return sign === "card" ? "card" : "bank";
 }
 
 /**
@@ -149,7 +150,7 @@ export function recheckPdfBalance(
         : "not confirmed by the balance equation",
     };
   });
-  const gate: PdfGateResult = { ok: checks.every((c) => c.ok), checks };
+  const gate: SignedPdfGate = { ok: checks.every((c) => c.ok), checks, sign };
   const { fingerprint, content_hash, method, unparsed, layout } = outcome;
   const common = { statement, fingerprint, content_hash, method, gate, unparsed };
   if (gate.ok) {
@@ -355,7 +356,7 @@ export function assembleVisionStatement(
     }
     return chk;
   });
-  const gate: PdfGateResult = { ok: checks.every((chk) => chk.ok), checks };
+  const gate: SignedPdfGate = { ok: checks.every((chk) => chk.ok), checks, sign };
 
   const page_summary: PdfPageSummaryRow[] = [];
   for (let p = 1; p <= raw.page_count; p++) {

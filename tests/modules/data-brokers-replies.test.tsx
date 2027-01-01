@@ -65,7 +65,7 @@ vi.mock("../../src/settings", () => ({
   loadSettings: async () => ({ bookPath: "/books/sample/fin-app.db" }),
 }));
 
-import { BROKER_CATALOG, sendNextLetters } from "../../src/core";
+import { BROKER_CATALOG, createBusiness, sendNextLetters } from "../../src/core";
 import { DATA_BROKERS_TOPICS } from "../../src/help/topics/data-brokers";
 import { dataBrokersModule } from "../../src/modules/data-brokers";
 import { LettersPage } from "../../src/modules/data-brokers/LettersPage";
@@ -266,10 +266,14 @@ describe("Replies page checking", () => {
     await seed({ excerpt: "Stored one." });
     const p = props();
     render(<RepliesPage {...p} />);
-    expect(await screen.findByText(/cannot be checked/)).toBeTruthy();
     expect(await screen.findByText("Stored one.")).toBeTruthy();
     expect(h.list).not.toHaveBeenCalled();
-    expect(screen.getByText(/Connect it in the Outlook account card below/)).toBeTruthy();
+    // D21: one message, one action: the card says "No account connected" and has the Connect
+    // button; the banner stays out (it is only for a missing client ID).
+    expect(await screen.findByText(/No account connected/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect Outlook" })).toBeTruthy();
+    expect(screen.queryByText(/cannot be checked/)).toBeNull();
+    expect(screen.queryByText(/not connected/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /Open (Letters|Privacy settings)/ })).toBeNull();
   });
 
@@ -286,11 +290,25 @@ describe("Replies page checking", () => {
     h.clientId = null;
     const replies = props();
     render(<RepliesPage {...replies} />);
+    // D21: the banner says it once (the card stays out), with one button.
     expect(
-      await screen.findByText(/Set the application \(client\) ID in Business settings/),
-    ).toBeTruthy();
+      await screen.findAllByText(/Set the application \(client\) ID in Business settings/),
+    ).toHaveLength(1);
+    expect(screen.getAllByText(/account is connected|No account connected/)).toHaveLength(1);
+    // D13: the button opens the Email tab of the default business (no business: the page).
     await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
     expect(replies.onOpenPage).toHaveBeenCalledWith("business-settings");
+    cleanup();
+    const business = await createBusiness(t.repos, { name: "Sample Works" });
+    const withBusiness = props();
+    render(<RepliesPage {...withBusiness} />);
+    await user.click(await screen.findByRole("button", { name: "Open Business settings" }));
+    await waitFor(() =>
+      expect(withBusiness.onOpenPage).toHaveBeenCalledWith("business-settings", {
+        businessId: business.id,
+        businessTab: "email",
+      }),
+    );
     cleanup();
     // Privacy settings: the Letters banner and the Settings → Modules card open the same page.
     const s = await t.repos.privacySettings.get();

@@ -3,7 +3,7 @@
  * Pages stay mounted behind one change provider and never re-mount: a transaction written on
  * one page shows on the others, announces exactly once, and the register refuses a stale save.
  */
-import React, { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

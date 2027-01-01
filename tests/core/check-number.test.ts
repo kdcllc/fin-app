@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { ValidationError } from "../../src/core";
 import {
-  ValidationError,
   checkNumberFromCsvCell,
   checkNumberFromDescription,
   isStorableDigitCheckNumber,

@@ -119,13 +119,15 @@ describe("line numbers per form", () => {
       render(<Harness businessId={biz} />);
       expect(await screen.findByText(new RegExp(`${form}, year 2026, Cash basis`))).toBeTruthy();
       const income = screen.getByRole("table", { name: "Income" });
-      const incomeRow = within(income).getByText(incomeOption.label).closest("tr") as HTMLElement;
+      const incomeRow = within(income)
+        .getByText(incomeOption.label)
+        .closest("tr") as HTMLTableRowElement;
       expect(incomeRow.textContent).toContain(incomeOption.line);
       expect(incomeRow.textContent).toContain("$900.00");
       const expenses = screen.getByRole("table", { name: "Expenses" });
       const expenseRow = within(expenses)
         .getByText(new RegExp(expenseOption.label))
-        .closest("tr") as HTMLElement;
+        .closest("tr") as HTMLTableRowElement;
       expect(expenseRow.cells[0].textContent).toBe(expenseOption.line);
       expect(expenseRow.textContent).toContain("$120.00");
     },
@@ -168,7 +170,7 @@ describe("assigning lines", () => {
     const expenses = screen.getByRole("table", { name: "Expenses" });
     const row = within(expenses)
       .getByText(/Supplies/)
-      .closest("tr") as HTMLElement;
+      .closest("tr") as HTMLTableRowElement;
     expect(row.cells[0].textContent).toBe("22");
     expect(row.textContent).toContain("$80.00");
     expect(totals()).toContain("$140.00");
@@ -193,7 +195,7 @@ describe("assigning lines", () => {
         (
           within(screen.getByRole("table", { name: "Expenses" }))
             .getByText(/Travel/)
-            .closest("tr") as HTMLElement
+            .closest("tr") as HTMLTableRowElement
         ).cells[0].textContent,
       ).toBe("24a"),
     );
@@ -445,7 +447,9 @@ describe("fix cycle 1", () => {
     await invoiceIncome(biz, 500000);
     render(<Harness businessId={biz} />);
     const income = await screen.findByRole("table", { name: "Income" });
-    const row = within(income).getByText("Gross receipts or sales").closest("tr") as HTMLElement;
+    const row = within(income)
+      .getByText("Gross receipts or sales")
+      .closest("tr") as HTMLTableRowElement;
     expect(row.cells[2].textContent).toBe("—");
     expect(
       screen.getByText(

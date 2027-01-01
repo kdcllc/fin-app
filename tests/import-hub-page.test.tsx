@@ -7,11 +7,12 @@
  */
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   IMPORT_PICKER_EXTENSIONS,
   type Database,
+  type ImportDetector,
   type ImportFileSniff,
   type Repositories,
 } from "../src/core";
@@ -26,6 +27,36 @@ const seen = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => dialog);
+
+/** When set, the installed-modules check reports this state instead of the real one. */
+const installedGate = vi.hoisted(() => ({
+  state: null as { installedIds: ReadonlySet<string>; loaded: boolean } | null,
+  listeners: new Set<() => void>(),
+  set(state: { installedIds: ReadonlySet<string>; loaded: boolean } | null) {
+    this.state = state;
+    for (const listener of [...this.listeners]) listener();
+  },
+}));
+vi.mock("../src/modules/use-installed-modules", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/modules/use-installed-modules")>();
+  return {
+    ...actual,
+    useInstalledModules: (...args: Parameters<typeof actual.useInstalledModules>) => {
+      const real = actual.useInstalledModules(...args);
+      const [, bump] = React.useReducer((n: number) => n + 1, 0);
+      React.useEffect(() => {
+        installedGate.listeners.add(bump);
+        return () => {
+          installedGate.listeners.delete(bump);
+        };
+      }, []);
+      return installedGate.state === null ? real : { ...real, ...installedGate.state };
+    },
+  };
+});
+vi.mock("../src/modules/investments/InvestmentImportReview", () => ({
+  InvestmentImportReview: () => <section aria-label="Investments review" />,
+}));
 
 function importerStub(name: string) {
   return function Stub(props: Record<string, unknown>) {
@@ -70,7 +101,11 @@ vi.mock("../src/pages/statements/StatementImportHistory", () => ({
 }));
 
 import { ImportHubPage } from "../src/pages/import-hub/ImportHubPage";
-import { StatementOverview } from "../src/pages/statements/StatementOverview";
+import { useImportHub } from "../src/pages/import-hub/use-import-hub";
+import {
+  StatementOverview,
+  type StatementOverviewProps,
+} from "../src/pages/statements/StatementOverview";
 
 const repos = { marker: "repos" } as unknown as Repositories;
 const db = { marker: "db" } as unknown as Database;
@@ -92,6 +127,7 @@ beforeEach(() => {
   for (const key of Object.keys(seen.props)) delete seen.props[key];
   for (const key of Object.keys(seen.mounts)) delete seen.mounts[key];
   seen.historyKeys.length = 0;
+  installedGate.set(null);
 });
 
 afterEach(cleanup);
@@ -396,7 +432,7 @@ describe("module importers on the Import page", () => {
 });
 
 describe("statement overview on the Import page", () => {
-  const base = {
+  const base: StatementOverviewProps = {
     fileName: "invented.ofx",
     changeDisabled: false,
     lineCount: 3,
@@ -407,7 +443,7 @@ describe("statement overview on the Import page", () => {
     attentionCount: 0,
     warnings: [],
     busy: null,
-  } as const;
+  };
 
   it("shows Change file… only when the host gives it a handler", async () => {
     const onChangeFile = vi.fn();
@@ -417,5 +453,144 @@ describe("statement overview on the Import page", () => {
     view.rerender(<StatementOverview {...base} />);
     expect(screen.getByText("invented.ofx")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Change file…" })).toBeNull();
+  });
+});
+
+describe("Import page hub (stable-0-58 task 07)", () => {
+  it("E16: a file chosen before the installed modules load waits for them, so the module importer is not skipped", async () => {
+    const claim: ImportDetector = {
+      id: "sample-mod",
+      label: "Sample module",
+      detect: () => "primary",
+    };
+    const sniff = vi.fn(fakeSniff);
+    const { result, rerender } = renderHook(
+      (props: { detectors: readonly ImportDetector[]; detectorsReady: boolean }) =>
+        useImportHub({ pickPaths: async () => ["/invented/trades.ofx"], sniff, ...props }),
+      { initialProps: { detectors: [] as readonly ImportDetector[], detectorsReady: false } },
+    );
+    await act(async () => {
+      void result.current.choose();
+    });
+    await waitFor(() => expect(sniff).toHaveBeenCalledTimes(1));
+    // Still waiting: nothing was decided with an empty list of importers.
+    expect(result.current.detection).toBeNull();
+    expect(result.current.reading).toBe(true);
+
+    rerender({ detectors: [claim], detectorsReady: true });
+    await waitFor(() => expect(result.current.moduleId).toBe("sample-mod"));
+    expect(result.current.kind).toBe("module");
+    expect(result.current.reading).toBe(false);
+  });
+
+  it("E16: the page holds a file until the installed-modules check resolves, then picks the module importer", async () => {
+    installedGate.set({ installedIds: new Set(), loaded: false });
+    const sniff = async (path: string): Promise<ImportFileSniff> => ({
+      name: path,
+      headBytes: null,
+      quickbooksDetected: null,
+      textHead: "Symbol,Quantity,Action\nAAA,1,Buy\n",
+    });
+    const { user } = renderHub([["/invented/trades.csv"]], { sniff });
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    // The check is still pending: nothing is decided, and the core kind is not chosen.
+    await waitFor(() => expect(screen.getAllByText("Reading the file…").length).toBeGreaterThan(0));
+    expect(screen.queryByText(/Bank statement/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Statement importer" })).toBeNull();
+
+    act(() => installedGate.set({ installedIds: new Set(["investments"]), loaded: true }));
+    expect(await screen.findByRole("region", { name: "Investments review" })).toBeTruthy();
+    expect(screen.getByText(/^Investments · CSV · trades\.csv/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Statement importer" })).toBeNull();
+  });
+
+  it("E16: with the modules already loaded a file is detected at once", async () => {
+    const sniff = vi.fn(fakeSniff);
+    const { result } = renderHook(() =>
+      useImportHub({ pickPaths: async () => ["/invented/march.pdf"], sniff, detectors: [] }),
+    );
+    await act(async () => {
+      await result.current.choose();
+    });
+    expect(result.current.kind).toBe("statement");
+  });
+
+  const sampleModule: ModuleImporter = {
+    id: "busy-mod",
+    label: "Busy module",
+    detect: (s) => (s.name.endsWith("busy.ofx") ? "primary" : null),
+    Review: (props) => (
+      <section aria-label="Busy review">
+        <p>{props.busy === true ? "review locked" : "review open"}</p>
+        <button type="button" onClick={() => props.onBusyChange?.(true)}>
+          Module start commit
+        </button>
+        <button type="button" onClick={() => props.onBusyChange?.(false)}>
+          Module end commit
+        </button>
+      </section>
+    ),
+  };
+
+  it("E18: a module's commit locks its review through busy and holds Choose another file", async () => {
+    const { user, onBusyChange } = renderHub([["/samples/busy.ofx"]], {
+      moduleImporters: [sampleModule],
+    });
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    await screen.findByText("review open");
+    await user.click(screen.getByRole("button", { name: "Module start commit" }));
+    expect(screen.getByText("review locked")).toBeTruthy();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    expect(
+      (screen.getByRole("button", { name: "Choose another file" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Module end commit" }));
+    expect(screen.getByText("review open")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Choose another file" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  /** Repos with one bank account for the statement card. */
+  const accountRepos = {
+    marker: "repos",
+    ledger: {
+      listAccounts: async () => [
+        {
+          id: 7,
+          name: "Sample Checking",
+          type: "ASSET",
+          subtype: "bank",
+          placeholder: false,
+          archived: false,
+          system_role: null,
+        },
+      ],
+    },
+  } as unknown as Repositories;
+
+  it("SL-F19: the generic Choose file does not pass the statement card's account; Import transactions does", async () => {
+    const { user } = renderHub([["/invented/march.pdf"], ["/invented/april.pdf"]], {
+      repos: accountRepos,
+    });
+    await user.selectOptions(await screen.findByLabelText("Account"), "Sample Checking");
+    await user.click(screen.getByRole("button", { name: "Choose file" }));
+    await screen.findByText("Bank statement · PDF · march.pdf");
+    expect(seen.props.Statement.initialAccountId).toBeUndefined();
+
+    cleanup();
+    for (const key of Object.keys(seen.props)) delete seen.props[key];
+    const again = renderHub([["/invented/april.pdf"]], { repos: accountRepos });
+    await again.user.selectOptions(await screen.findByLabelText("Account"), "Sample Checking");
+    await again.user.click(screen.getByRole("button", { name: "Import transactions" }));
+    await screen.findByText("Bank statement · PDF · april.pdf");
+    expect(seen.props.Statement.initialAccountId).toBe(7);
+  });
+
+  it("S7: the statement card names the formats per button, with no TXT on Import transactions", () => {
+    renderHub([]);
+    const text = screen.getByText(/Import transactions reads/).textContent ?? "";
+    expect(text).toContain("Import transactions reads PDF, OFX, QFX or CSV.");
+    expect(text).toContain("Store statement only keeps PDF, OFX, QFX, CSV or TXT.");
   });
 });

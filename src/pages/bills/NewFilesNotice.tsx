@@ -19,6 +19,7 @@ import {
 } from "../../bill-library";
 import { useAccountChanges } from "../../account-changes";
 import { MONTH_OPTIONS, errorText, kindLabel, periodOf } from "./bill-ui-helpers";
+import { invokeUnavailable } from "./bills-to-pay-data";
 
 export interface NewFilesNoticeProps {
   repos: Repositories;
@@ -161,7 +162,9 @@ export function NewFilesNotice({ repos, checkSignal, onImported }: NewFilesNotic
       try {
         await rewriteIndexes({ bills: repos.bills, insurance: repos.insurance });
       } catch (e) {
-        console.warn("Index files could not be updated", e);
+        // Without the desktop backend (plain browser, tests) there is nothing to update.
+        if (!invokeUnavailable(e))
+          console.warn(`Index files could not be updated: ${errorText(e)}`);
       }
       try {
         const found = await findUnindexedLibraryFiles(repos);

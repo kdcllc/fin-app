@@ -204,3 +204,16 @@ describe("StatementImportHistory delete", () => {
     expect(within(row).getByText("Delete")).toBeTruthy();
   });
 });
+
+describe("StatementImportHistory headers", () => {
+  it("SL-F20: the count columns are wide enough for their headers at 900 px", async () => {
+    await makeImport("w1", false, false);
+    renderCard();
+    await screen.findByText("cedar-w1.ofx");
+    for (const name of ["Created", "Linked", "Skipped", "Not read"]) {
+      const th = screen.getByRole("columnheader", { name });
+      expect(th.className).toContain("ui-col--sm");
+      expect(th.className).not.toContain("ui-col--xs");
+    }
+  });
+});

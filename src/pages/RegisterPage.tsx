@@ -95,6 +95,7 @@ import {
 import {
   accountPath,
   amountColumns,
+  carrySplits,
   firstOfMonth,
   hasCheckColumn,
   registerRowMatches,
@@ -593,8 +594,10 @@ export function RegisterPage({
   /** The inline edit; an outside delete or move never takes it off the screen. */
   const activeEdit = edit !== null && rows !== null ? edit : null;
   useEffect(() => {
-    if (!focusEditDate.current || activeEdit === null || activeEdit.draft.reconciled) return;
+    if (!focusEditDate.current || activeEdit === null) return;
+    // Still locked (another account's split stays reconciled): no date focus, and none later.
     focusEditDate.current = false;
+    if (activeEdit.draft.reconciled) return;
     rootRef.current
       ?.querySelector<HTMLElement>(`tr[data-entry-row="edit"] input[aria-label="Edit date"]`)
       ?.focus();
@@ -976,9 +979,11 @@ export function RegisterPage({
         const draft = { ...base, payeeText: freshPayee?.name ?? "" };
         setEdit({ draft, original: draftSignature(draft), error: null, snapshot: fresh });
       }
-      setRefresh((n) => n + 1);
     } catch (e) {
       if (mounted.current) setError(toUiErrorMessage(e));
+    } finally {
+      // The rows reload whether or not the stored transaction could be read again.
+      if (mounted.current) setRefresh((n) => n + 1);
     }
   }
 
@@ -1243,8 +1248,10 @@ export function RegisterPage({
     toggleInFlight.current = true;
     setToggleBusy(true);
     clearMessages();
+    let unreconciled = false;
     try {
       const changed = await unreconcile(repos.ledger, selectedId, confirm.transactionId);
+      unreconciled = true;
       notifyAccountChange();
       if (!mounted.current) return;
       patchSnapshot(confirm.transactionId, confirm.accountId, ["y"], "c");
@@ -1272,20 +1279,10 @@ export function RegisterPage({
             base.splitView || (base.reconciled && base.otherState === "y")
               ? base.transferText
               : typed.transferText,
-          splits:
-            base.splitView && typed.splits.length === base.splits.length
-              ? typed.splits.map((s, i) => ({
-                  ...s,
-                  reconcileState: base.splits[i].reconcileState,
-                  accountText:
-                    base.splits[i].reconcileState === "y"
-                      ? base.splits[i].accountText
-                      : s.accountText,
-                }))
-              : base.splits,
+          splits: carrySplits(typed.splits, current.snapshot, fresh, base.splits),
           ghostKey: typed.ghostKey,
         };
-        focusEditDate.current = true;
+        focusEditDate.current = !draft.reconciled;
         return { ...current, draft, original: draftSignature(base), error: null, stale: false };
       });
       setStatus(
@@ -1298,7 +1295,9 @@ export function RegisterPage({
       if (!mounted.current) return;
       setUnreconcileConfirm(null);
       setError(toUiErrorMessage(e));
-      if (e instanceof TransactionNotFoundError) {
+      // A later failure (the transaction could not be read again) still leaves it un-reconciled:
+      // the rows must show that.
+      if (e instanceof TransactionNotFoundError || unreconciled) {
         keepErrorOnReload.current = true;
         setRefresh((n) => n + 1);
       }

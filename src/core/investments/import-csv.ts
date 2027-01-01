@@ -16,10 +16,12 @@ import {
   hashedLineKey,
   makeStagedLine,
   parseScaledDecimal,
-  fitidLineKey,
+  csvLineKey,
+  isRealIsoDate,
   type ParsedInvestmentFile,
   type StagedInvestmentLine,
   type StagedLineKind,
+  type StagedPrice,
   type StagedSecurity,
   type UnparsedItem,
 } from "./import-types";
@@ -52,6 +54,12 @@ export interface InvestmentCsvMapping {
   actions: Record<string, InvestmentCsvAction>;
   date_format: InvestmentCsvDateFormat;
   number_style: InvestmentCsvNumberStyle;
+  /**
+   * True when the amount column is the gross figure and the fees column is charged on top of it
+   * (a buy costs amount + fees; a sell nets amount - fees). Default false: the amount already is
+   * the net cash figure, fees included.
+   */
+  amountExcludesFees?: boolean;
 }
 
 export const INVESTMENT_CSV_DATE_FORMATS: InvestmentCsvDateFormat[] = [
@@ -199,13 +207,6 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }
 
-function isRealDate(y: number, m: number, d: number): boolean {
-  if (m < 1 || m > 12 || d < 1) return false;
-  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
-  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return d <= dim[m - 1];
-}
-
 function readDate(cell: string, format: InvestmentCsvDateFormat): string | null {
   const s = cell.trim();
   let y: number;
@@ -226,8 +227,8 @@ function readDate(cell: string, format: InvestmentCsvDateFormat): string | null 
     y = long ? parseInt(match[3], 10) : 2000 + parseInt(match[3], 10);
     [m, d] = format === "MM/DD/YYYY" || format === "M/D/YY" ? [a, b] : [b, a];
   }
-  if (!isRealDate(y, m, d)) return null;
-  return `${String(y).padStart(4, "0")}-${pad2(m)}-${pad2(d)}`;
+  const iso = `${String(y).padStart(4, "0")}-${pad2(m)}-${pad2(d)}`;
+  return isRealIsoDate(iso) ? iso : null;
 }
 
 /** A number cell as a signed decimal string ("-1234.5"), or null when it is not a number. */
@@ -295,6 +296,7 @@ export function parseInvestmentRows(
   const mapped = usedColumns(columns);
   const lines: StagedInvestmentLine[] = [];
   const unparsed: UnparsedItem[] = [];
+  const prices: StagedPrice[] = [];
   const seenKeys = new Map<string, number>();
 
   const cell = (row: string[], col: number | null): string =>
@@ -337,10 +339,23 @@ export function parseInvestmentRows(
       rowUnparsed(amountCell === "" ? "no amount" : `invalid amount "${amountCell}"`);
       return;
     }
+    const feesCell = cell(row, columns.fees);
+    const feesScaled = readScaled(feesCell, mapping.number_style, 100);
+    if (feesCell !== "" && feesScaled === null) {
+      rowUnparsed(`invalid fees "${feesCell}"`);
+      return;
+    }
+    const fees = absBig(feesScaled ?? 0n);
+    const extra = mapping.amountExcludesFees === true ? fees : 0n;
     const gross = absBig(amountScaled ?? 0n);
     let amount: bigint;
     switch (kind) {
       case "buy":
+        amount = -(gross + extra);
+        break;
+      case "sell":
+        amount = gross - extra;
+        break;
       case "fee":
       case "cash_out":
         amount = -gross;
@@ -369,17 +384,9 @@ export function parseInvestmentRows(
       ).toString();
     }
 
-    const feesCell = cell(row, columns.fees);
-    const feesScaled = readScaled(feesCell, mapping.number_style, 100);
-    if (feesCell !== "" && feesScaled === null) {
-      rowUnparsed(`invalid fees "${feesCell}"`);
-      return;
-    }
     const priceCell = cell(row, columns.price);
-    if (
-      priceCell !== "" &&
-      readScaled(priceCell, mapping.number_style, IMPORT_PRICE_SCALE) === null
-    ) {
+    const priceScaled = readScaled(priceCell, mapping.number_style, IMPORT_PRICE_SCALE);
+    if (priceCell !== "" && priceScaled === null) {
       rowUnparsed(`invalid price "${priceCell}"`);
       return;
     }
@@ -400,7 +407,9 @@ export function parseInvestmentRows(
       rowUnparsed("no security (symbol, CUSIP or description)");
       return;
     }
-    if (!NEEDS_SECURITY.has(kind) && kind !== "dividend") security = null;
+    // The symbol of an interest, fee or cash row stays on the line (it names what the money is
+    // for); a description alone does not make a security for those rows.
+    if (!NEEDS_SECURITY.has(kind) && symbol === null && cusip === null) security = null;
 
     const memo = description !== null && security === null ? description : null;
     const base = {
@@ -409,14 +418,14 @@ export function parseInvestmentRows(
       security,
       quantity,
       amount_cents: Number(amount),
-      fees_cents: Number(absBig(feesScaled ?? 0n)),
+      fees_cents: Number(fees),
       memo,
       source_location: `row ${rowNo}`,
     };
     const id = cell(row, columns.transaction_id);
     let lineKey: string;
     if (id !== "") {
-      lineKey = fitidLineKey(id);
+      lineKey = csvLineKey(id);
     } else {
       lineKey = hashedLineKey(base);
       const n = seenKeys.get(lineKey) ?? 0;
@@ -424,11 +433,24 @@ export function parseInvestmentRows(
       if (n > 0) lineKey = `${lineKey}#${n}`;
     }
     lines.push(makeStagedLine({ ...base, line_key: lineKey }));
+    // A price on a trade row is also a quote of that security on that day.
+    if ((kind === "buy" || kind === "sell") && security !== null && priceScaled !== null) {
+      const price = Number(priceScaled);
+      if (price > 0 && Number.isSafeInteger(price)) {
+        prices.push({ security, date, price, source: "import" });
+      }
+    }
     // Cells in columns the mapping does not use are listed, never dropped.
     rowUnparsed("column not mapped", true);
   });
 
-  return { source: "csv", account_hint: null, lines, unparsed };
+  return {
+    source: "csv",
+    account_hint: null,
+    lines,
+    unparsed,
+    ...(prices.length > 0 ? { prices } : {}),
+  };
 }
 
 /** Parse CSV text with a mapping into staged lines; unreadable rows go to `unparsed`. */
@@ -451,21 +473,85 @@ export function investmentCsvHeaderSignature(header: string[]): string {
   return csvHeaderSignature(header.map((c) => c.trim().replace(/\s+/g, " ")));
 }
 
-async function readAll(repos: Repositories): Promise<Record<string, InvestmentCsvMapping>> {
+async function readAll(repos: Repositories): Promise<Record<string, unknown>> {
   const value = await repos.bookSettings.get(SETTINGS_KEY);
   return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, InvestmentCsvMapping>)
+    ? (value as Record<string, unknown>)
     : {};
 }
 
-/** The mapping saved for a header signature, or null. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * A stored value as a mapping, or null when it is not one: every column must be a whole number
+ * index or null, every action word one of the known actions, the date format and number style
+ * known. Never cast blindly: a record from an older or damaged store must not reach the parser.
+ */
+export function validateInvestmentCsvMapping(value: unknown): InvestmentCsvMapping | null {
+  if (!isRecord(value) || !isRecord(value.columns) || !isRecord(value.actions)) return null;
+  const columns = {} as InvestmentCsvColumns;
+  for (const field of INVESTMENT_CSV_COLUMN_FIELDS) {
+    const index = value.columns[field];
+    if (index === null) columns[field] = null;
+    else if (typeof index === "number" && Number.isInteger(index) && index >= 0) {
+      columns[field] = index;
+    } else return null;
+  }
+  const actions: Record<string, InvestmentCsvAction> = {};
+  for (const [word, action] of Object.entries(value.actions)) {
+    if (
+      typeof action !== "string" ||
+      !INVESTMENT_CSV_ACTIONS.includes(action as InvestmentCsvAction)
+    ) {
+      return null;
+    }
+    actions[word] = action as InvestmentCsvAction;
+  }
+  if (!INVESTMENT_CSV_DATE_FORMATS.includes(value.date_format as InvestmentCsvDateFormat)) {
+    return null;
+  }
+  if (value.number_style !== "us" && value.number_style !== "eu") return null;
+  if (value.amountExcludesFees !== undefined && typeof value.amountExcludesFees !== "boolean") {
+    return null;
+  }
+  return {
+    columns,
+    actions,
+    date_format: value.date_format as InvestmentCsvDateFormat,
+    number_style: value.number_style,
+    ...(value.amountExcludesFees === undefined
+      ? {}
+      : { amountExcludesFees: value.amountExcludesFees }),
+  };
+}
+
+/**
+ * The mapping saved for a header signature, with a note when one is stored but unusable (it is
+ * then treated as no saved mapping).
+ */
+export async function loadInvestmentCsvMappingChecked(
+  repos: Repositories,
+  signature: string,
+): Promise<{ mapping: InvestmentCsvMapping | null; note: string | null }> {
+  const found = (await readAll(repos))[signature];
+  if (found === undefined || found === null) return { mapping: null, note: null };
+  const mapping = validateInvestmentCsvMapping(found);
+  return mapping === null
+    ? {
+        mapping: null,
+        note: "The saved column mapping for this layout could not be read and was ignored; check the columns again.",
+      }
+    : { mapping, note: null };
+}
+
+/** The mapping saved for a header signature, or null (also when the stored one is unusable). */
 export async function loadInvestmentCsvMapping(
   repos: Repositories,
   signature: string,
 ): Promise<InvestmentCsvMapping | null> {
-  const all = await readAll(repos);
-  const found = all[signature];
-  return found !== undefined && typeof found === "object" && found !== null ? found : null;
+  return (await loadInvestmentCsvMappingChecked(repos, signature)).mapping;
 }
 
 /** Save a mapping under a header signature. */

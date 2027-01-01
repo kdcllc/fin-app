@@ -3,9 +3,19 @@ import { matchImportPayees, statementNameKey } from "../../src/core";
 import { aliasUpsertStatement } from "../../src/core/repositories/payee-aliases";
 import { openTestDb, type TestDb } from "../support/test-db";
 
+describe("statementNameKey apostrophes", () => {
+  it("gives MAPLE'S and MAPLES one key, straight or curly apostrophe", () => {
+    const plain = statementNameKey("MAPLES");
+    expect(plain).toBe("maples");
+    expect(statementNameKey("MAPLE'S")).toBe(plain);
+    expect(statementNameKey("Maple\u2019s")).toBe(plain);
+    expect(statementNameKey("MAPLE'S 0000")).toBe(plain);
+  });
+});
+
 describe("statementNameKey", () => {
   it("gives one key to the same store with different numbers", () => {
-    const a = statementNameKey("ACME STORE 0412");
+    const a = statementNameKey("ACME STORE 0000");
     expect(a).toBe("acme store");
     expect(statementNameKey("Acme Store #0977")).toBe(a);
   });
@@ -90,7 +100,7 @@ describe("payee aliases repository", () => {
 
   it("remembers the merged payee's own name for the survivor", async () => {
     const survivor = await t.repos.payees.insert({ name: "Bolt" });
-    const source = await t.repos.payees.insert({ name: "Acme Store #0412" });
+    const source = await t.repos.payees.insert({ name: "Acme Store #0000" });
     await t.repos.payees.merge(survivor.id, source.id);
     const found = await t.repos.payeeAliases.findByKeys(["acme store"]);
     expect(found.map((r) => r.payee_id)).toEqual([survivor.id]);
@@ -145,5 +155,18 @@ describe("payee aliases repository", () => {
     const found = await t.repos.payeeAliases.findByKeys(["acme store"]);
     expect(found).toHaveLength(1);
     expect(found[0].payee_id).not.toBe(old.id);
+  });
+});
+
+describe("alias keys stored under the old apostrophe rule", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  it("a stored alias keyed 'zelda s' still matches a ZELDA'S line", async () => {
+    const p = await t.repos.payees.insert({ name: "Zelda Diner Group" });
+    await t.repos.batch([aliasUpsertStatement("zelda s", { payee_id: p.id })]);
+    const [m] = await matchImportPayees(t.repos, ["ZELDA'S"]);
+    expect(m).toMatchObject({ kind: "remembered", payee_id: p.id });
   });
 });

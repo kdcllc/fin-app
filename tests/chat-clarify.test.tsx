@@ -241,6 +241,17 @@ describe("with a clarify model", () => {
     expect((await storedRows()).map((r) => r.content)).toEqual(["food?", "Answer."]);
   });
 
+  it("IMP-B47: choosing a card answer clears text typed in the question box", async () => {
+    const { user } = await renderPage();
+    provider.steps = [ASKS, "Answer."];
+    await ask(user, "food?");
+    await screen.findByRole("group", { name: PROMPT });
+    await user.type(composer(), "half-typed words");
+    await user.click(button("Last year"));
+    await screen.findByText("Answer.");
+    expect(composer().value).toBe("");
+  });
+
   it("uses the question as written", async () => {
     const { user } = await renderPage();
     provider.steps = [ASKS, "Answer."];
@@ -414,7 +425,7 @@ describe("with a clarify model", () => {
     expect(lastUser(1).images).toEqual(["aW1n"]);
   });
 
-  it("answers the question as written when the page closed while clarifying", async () => {
+  it("stops the turn when the page closes while clarifying (UXP-B18)", async () => {
     let release: (s: string) => void = () => {};
     const { user, view } = await renderPage();
     provider.steps = [() => new Promise((r) => (release = r)), "Background answer."];
@@ -422,9 +433,10 @@ describe("with a clarify model", () => {
     await screen.findByText("Understanding your question…");
     view.unmount();
     release(ASKS);
-    await waitFor(async () =>
-      expect((await storedRows()).map((r) => r.content)).toEqual(["food?", "Background answer."]),
-    );
+    await new Promise((r) => setTimeout(r, 50));
+    // Nobody is watching: the question is not answered in the background, and nothing is stored.
+    expect(provider.requests).toHaveLength(1);
+    expect(await storedRows()).toEqual([]);
   });
 });
 

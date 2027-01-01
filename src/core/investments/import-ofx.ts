@@ -28,6 +28,15 @@ export function isInvestmentOfx(text: string): boolean {
   return isOfx(text) && /<INVSTMTRS[\s>]/i.test(text);
 }
 
+/** INCOMETYPE values of the OFX spec and the staged kind each one imports as. */
+const INCOME_KINDS: Record<string, StagedLineKind> = {
+  DIV: "dividend",
+  INTEREST: "interest",
+  MISC: "dividend",
+  CGLONG: "capital_gain_long",
+  CGSHORT: "capital_gain_short",
+};
+
 const BUY_TAGS = new Set(["BUYSTOCK", "BUYMF", "BUYOTHER"]);
 const SELL_TAGS = new Set(["SELLSTOCK", "SELLMF", "SELLOTHER"]);
 
@@ -142,22 +151,50 @@ function memoOf(node: OfxNode): string | null {
   return leaf(node, "MEMO");
 }
 
-/** Parse an OFX investment statement into staged lines; unknown elements go to `unparsed`. */
-export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
+interface Group {
+  /** Grouping key: the full ACCTID when splitting, else "". */
+  id: string;
+  /** Full ACCTID of the first statement that named one (never shown; only last 4 leave). */
+  acct: string | null;
+  account_hint: string | null;
+  lines: StagedInvestmentLine[];
+  unparsed: UnparsedItem[];
+  positions: StagedPosition[];
+}
+
+/** Leaves of a list that the parser does not read (DTSTART, DTEND, ...) are shown, never dropped. */
+function noteSkippedLeaves(
+  list: OfxNode | null | undefined,
+  label: string,
+  unparsed: UnparsedItem[],
+): void {
+  for (const child of list?.children ?? []) {
+    if (child.value === null) continue;
+    unparsed.push({
+      location: `${label} ${list?.name ?? ""} ${child.name}`,
+      content: `${child.name} is not imported: ${child.value}`,
+    });
+  }
+}
+
+/**
+ * Parse an OFX investment statement into staged files. `split` false puts every statement into
+ * one file (the account of the first statement names it); `split` true gives one file per
+ * distinct ACCTID, in file order. Unknown elements go to `unparsed`, never dropped.
+ */
+function parseOfx(text: string, split: boolean): ParsedInvestmentFile[] {
   const m = OFX_START.exec(text);
   if (!m) throw new Error("Not an OFX file: no <OFX> element was found.");
   const body = text.slice(m.index);
   const root = buildTree(body);
-  const lines: StagedInvestmentLine[] = [];
-  const unparsed: UnparsedItem[] = [];
-  const positions: StagedPosition[] = [];
-  let account_hint: string | null = null;
+  const shared: UnparsedItem[] = [];
+  const groups: Group[] = [];
   const raw = (n: OfxNode): string => body.slice(n.start, n.end).trim();
-  const securities = buildSecurityList(root, unparsed, raw);
+  const securities = buildSecurityList(root, shared, raw);
 
   for (const name of ["STMTRS", "CCSTMTRS"]) {
     descendants(root, name).forEach((n, i) => {
-      unparsed.push({
+      shared.push({
         location: `${name} #${i + 1}`,
         content: `bank/card statement is not imported by the investments import: ${raw(n)}`,
       });
@@ -165,14 +202,41 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
   }
 
   const statements = descendants(root, "INVSTMTRS");
+  const firstId = statements
+    .map((stmt) => leaf(first(stmt, "INVACCTFROM"), "ACCTID"))
+    .find((id) => id !== null);
+  const groupFor = (acct: string | null): Group => {
+    const id = split ? (acct ?? firstId ?? "") : "";
+    let found = groups.find((g) => g.id === id);
+    if (found === undefined) {
+      found = { id, acct: null, account_hint: null, lines: [], unparsed: [], positions: [] };
+      groups.push(found);
+    }
+    return found;
+  };
+  if (statements.length === 0) groupFor(null);
+
   statements.forEach((stmt, si) => {
     const stmtLabel = `INVSTMTRS #${si + 1}`;
     const acct = leaf(first(stmt, "INVACCTFROM"), "ACCTID");
-    if (acct !== null && account_hint === null) account_hint = maskId(acct);
-    else if (acct !== null && maskId(acct) !== account_hint) {
+    const group = groupFor(acct);
+    const { lines, unparsed, positions } = group;
+    if (acct === null) {
       unparsed.push({
         location: stmtLabel,
-        content: `account ending ${maskId(acct)} differs from ${account_hint}; its lines are staged into this import`,
+        content: `${stmtLabel} has no ACCTID; its account cannot be checked against the one you chose`,
+      });
+    } else if (group.account_hint === null) {
+      group.account_hint = maskId(acct);
+      group.acct = acct;
+    } else if (!split && acct !== group.acct) {
+      // Full ids decide: two accounts can end in the same 4 digits.
+      const same = maskId(acct) === group.account_hint;
+      unparsed.push({
+        location: stmtLabel,
+        content: `account ending ${maskId(acct)} differs from ${group.account_hint}${
+          same ? " (another account number with the same last digits)" : ""
+        }; its lines are staged into this import`,
       });
     }
 
@@ -187,6 +251,7 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
     }
 
     const list = first(stmt, "INVTRANLIST");
+    noteSkippedLeaves(list, stmtLabel, unparsed);
     const entries = (list?.children ?? []).filter((c) => c.value === null);
     entries.forEach((el, ei) => {
       const location = `${stmtLabel} ${el.name} #${ei + 1}`;
@@ -202,6 +267,7 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
           amount_cents: number,
           fees_cents: number,
           node: OfxNode,
+          memo: string | null = memoOf(node),
         ): void => {
           lines.push(
             makeStagedLine({
@@ -212,7 +278,7 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
               quantity: quantity.toString(),
               amount_cents,
               fees_cents,
-              memo: memoOf(node),
+              memo,
               source_location: location,
             }),
           );
@@ -224,17 +290,23 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
           let q = units(el, "UNITS");
           if (q < 0n) q = -q;
           const total = Math.abs(cents(el, "TOTAL", true));
-          const fees =
-            Math.abs(cents(el, "COMMISSION", false)) + Math.abs(cents(el, "FEES", false));
+          // Commission, fees, taxes and load are all part of TOTAL; together they are the fee.
+          const fees = ["COMMISSION", "FEES", "TAXES", "LOAD"].reduce(
+            (sum, tag) => sum + Math.abs(cents(el, tag, false)),
+            0,
+          );
           push(buy ? "buy" : "sell", sec, buy ? q : -q, buy ? -total : total, fees, el);
         } else if (name === "INCOME") {
           const type = (leaf(el, "INCOMETYPE") ?? "").toUpperCase();
-          if (type !== "DIV" && type !== "INTEREST") {
+          const kind = INCOME_KINDS[type];
+          if (kind === undefined) {
             notSupported(`income type ${type || "(none)"} is not imported`);
             return;
           }
           const sec = resolveSecurity(el, securities, location, unparsed);
-          push(type === "DIV" ? "dividend" : "interest", sec, 0n, cents(el, "TOTAL", true), 0, el);
+          // MISC has no kind of its own: it is staged as a dividend and the memo says so.
+          const memo = type === "MISC" ? (leaf(el, "MEMO") ?? "Miscellaneous income") : null;
+          push(kind, sec, 0n, cents(el, "TOTAL", true), 0, el, memo);
         } else if (name === "REINVEST") {
           const sec = resolveSecurity(el, securities, location, unparsed);
           let q = units(el, "UNITS");
@@ -264,6 +336,7 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
 
     // Positions: kept for a check, never written.
     const poslist = first(stmt, "INVPOSLIST");
+    noteSkippedLeaves(poslist, stmtLabel, unparsed);
     for (const pos of poslist?.children ?? []) {
       if (pos.value !== null) continue;
       const location = `${stmtLabel} ${pos.name}`;
@@ -281,5 +354,27 @@ export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
     }
   });
 
-  return { source: "ofx", account_hint, lines, unparsed, positions };
+  const files = groups.map<ParsedInvestmentFile>((g) => ({
+    source: "ofx",
+    account_hint: g.account_hint,
+    lines: g.lines,
+    unparsed: g.unparsed,
+    positions: g.positions,
+  }));
+  files[0].unparsed.unshift(...shared);
+  return files;
+}
+
+/** Parse an OFX investment statement into staged lines; unknown elements go to `unparsed`. */
+export function parseInvestmentOfx(text: string): ParsedInvestmentFile {
+  return parseOfx(text, false)[0];
+}
+
+/**
+ * Parse an OFX investment file into one staged file per account (INVACCTFROM/ACCTID), each to
+ * be mapped to its own investment account. A single-account file gives one file, as
+ * `parseInvestmentOfx` does.
+ */
+export function parseInvestmentOfxByAccount(text: string): ParsedInvestmentFile[] {
+  return parseOfx(text, true);
 }

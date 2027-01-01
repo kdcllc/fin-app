@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
@@ -14,7 +15,7 @@ const checkForUpdateMock = vi.fn();
 const downloadAndInstallMock = vi.fn();
 const getAppVersionMock = vi.fn(async () => "0.1.1");
 const relaunchMock = vi.fn<() => Promise<RelaunchResult>>(async () => ({ status: "ok" }));
-const revealItemInDirMock = vi.fn(async () => {});
+const revealItemInDirMock = mockTaking<[string]>()(async () => {});
 
 vi.mock("../src/backup", () => ({
   backupNow: (retention: number) => backupNowMock(retention),
@@ -1469,15 +1470,49 @@ describe("SettingsPage general controls", () => {
     });
   });
 
-  it("changing Default year persists the year and clearing it persists null", async () => {
+  it("Default year saves once on commit (blur or Enter), never per keystroke", async () => {
     const onUpdate = vi.fn(async () => {});
+    const user = userEvent.setup();
     const { rerender } = render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
-    fireEvent.change(screen.getByLabelText("Default year"), { target: { value: "2025" } });
+    const input = screen.getByLabelText("Default year");
+    await user.type(input, "2025");
+    expect(onUpdate).not.toHaveBeenCalled();
+    await user.tab();
+    expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(onUpdate).toHaveBeenCalledWith({ defaultYear: 2025 });
 
     rerender(<SettingsPage settings={makeSettings({ defaultYear: 2025 })} onUpdate={onUpdate} />);
-    fireEvent.change(screen.getByLabelText("Default year"), { target: { value: "" } });
+    await user.clear(screen.getByLabelText("Default year"));
+    await user.keyboard("{Enter}");
     expect(onUpdate).toHaveBeenLastCalledWith({ defaultYear: null });
+  });
+
+  it("Default year saves once after a pause in typing", async () => {
+    const onUpdate = vi.fn(async () => {});
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    await user.type(screen.getByLabelText("Default year"), "2025");
+    expect(onUpdate).not.toHaveBeenCalled();
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ defaultYear: 2025 }));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("Default year keeps a digit typed while the previous save is still running", async () => {
+    let release: () => void = () => {};
+    const onUpdate = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(<SettingsPage settings={makeSettings()} onUpdate={onUpdate} />);
+    const input = screen.getByLabelText("Default year") as HTMLInputElement;
+    await user.type(input, "202");
+    await user.keyboard("{Enter}");
+    await user.type(input, "5");
+    release();
+    await waitFor(() => expect(input.value).toBe("2025"));
   });
 
   it("Open book folder reveals the book path and is disabled without one", async () => {

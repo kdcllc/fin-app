@@ -117,6 +117,8 @@ struct Hooks<'a> {
     fail_rename: bool,
     /// Simulate the staged copy failing part way (leaves a partial tmp file to clean up).
     fail_stage_copy: bool,
+    /// Simulate the backup copy failing (leaves a partial backup file to clean up).
+    fail_backup: bool,
     /// Parent of the private working directory (default: the system temp dir).
     work_root: Option<&'a Path>,
 }
@@ -365,12 +367,14 @@ fn backup_target(path: &Path) -> PathBuf {
     }
 }
 
-fn gcd(a: i128, b: i128) -> i128 {
-    let (mut a, mut b) = (a.abs(), b.abs());
+/// Greatest common divisor of the magnitudes, or `None` when it does not fit an `i128`
+/// (only `i128::MIN` with 0 or itself). `unsigned_abs` never overflows, unlike `abs`.
+fn gcd(a: i128, b: i128) -> Option<i128> {
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
     while b != 0 {
         (a, b) = (b, a % b);
     }
-    a
+    i128::try_from(a).ok()
 }
 
 /// Exact rational sum of `value_num / value_denom` over the splits; `None` on overflow.
@@ -382,7 +386,7 @@ fn rational_sum(splits: &[PushSplit]) -> Option<(i128, i128)> {
             .checked_mul(sd)?
             .checked_add(i128::from(s.value_num).checked_mul(d)?)?;
         let dd = d.checked_mul(sd)?;
-        let g = gcd(nn, dd).max(1);
+        let g = gcd(nn, dd)?.max(1);
         (n, d) = (nn / g, dd / g);
     }
     Some((n, d))
@@ -396,13 +400,28 @@ fn is_guid(s: &str) -> bool {
 
 fn is_gnucash_date(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 19
+    let shape = b.len() == 19
         && b.iter().enumerate().all(|(i, c)| match i {
             4 | 7 => *c == b'-',
             10 => *c == b' ',
             13 | 16 => *c == b':',
             _ => c.is_ascii_digit(),
-        })
+        });
+    if !shape {
+        return false;
+    }
+    let part = |from: usize, to: usize| s[from..to].parse::<u32>().unwrap_or(u32::MAX);
+    let (year, month, day) = (part(0, 4), part(5, 7), part(8, 10));
+    let (hour, minute, second) = (part(11, 13), part(14, 16), part(17, 19));
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day) && hour < 24 && minute < 60 && second < 60
 }
 
 fn invalid<T>(msg: impl Into<String>) -> Refusal<T> {
@@ -847,7 +866,14 @@ fn push_impl(
     let backup = backup_target(path);
     let backup_ok = crate::backup::copy_contents(path, &backup)
         .map_err(|e| e.to_string())
-        .and_then(|_| file_sha256(&backup).map_err(|e| e.to_string()))
+        .and_then(|_| {
+            if hooks.fail_backup {
+                return Err("simulated backup failure".to_string());
+            }
+            // The backup must be on disk before the book is replaced.
+            fsync_file(&backup);
+            file_sha256(&backup).map_err(|e| e.to_string())
+        })
         .map(|h| h == h0);
     match backup_ok {
         Ok(true) => {}
@@ -1165,6 +1191,73 @@ mod tests {
         assert_eq!(after.txn_count, before.txn_count + 2);
         assert_eq!(after.split_count, before.split_count + 5);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backup_failure_refuses_and_removes_the_partial_backup() {
+        let (dir, book, root) = setup();
+        let before = sha(&book);
+        let hooks = Hooks {
+            fail_backup: true,
+            ..Hooks::default()
+        };
+        let err = run(&book, &root, &payload(), hooks).unwrap_err();
+        assert_eq!(
+            err.code,
+            PushRefusalCode::BackupFailed,
+            "wrong refusal code"
+        );
+        assert!(
+            err.message.contains("backup failed"),
+            "backup_failed message missing its reason"
+        );
+        assert_eq!(sha(&book), before, "original changed");
+        let leftovers = fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".fin-app-backup")
+            })
+            .count();
+        assert_eq!(leftovers, 0, "a partial backup remains");
+        assert_clean(&book, &root);
+    }
+
+    #[test]
+    fn gcd_handles_extreme_values_without_panicking() {
+        assert_eq!(gcd(12, -18), Some(6));
+        assert_eq!(gcd(0, 0), Some(0));
+        assert_eq!(gcd(i128::MIN, 6), Some(2));
+        assert_eq!(gcd(i128::MIN, 0), None);
+    }
+
+    #[test]
+    fn dates_must_be_real_calendar_dates() {
+        assert!(is_gnucash_date("2024-02-29 10:59:00"));
+        assert!(!is_gnucash_date("2026-02-29 10:59:00"));
+        assert!(!is_gnucash_date("2026-13-01 10:59:00"));
+        assert!(!is_gnucash_date("2026-04-31 10:59:00"));
+        assert!(!is_gnucash_date("2026-00-10 10:59:00"));
+        assert!(!is_gnucash_date("2026-03-10 24:00:00"));
+        assert!(!is_gnucash_date("2026-03-10 10:60:00"));
+        assert!(!is_gnucash_date("2026-03-10 10:59:60"));
+        assert!(!is_gnucash_date("2100-02-29 10:59:00"));
+        assert!(is_gnucash_date("2000-02-29 10:59:00"));
+    }
+
+    #[test]
+    fn a_leftover_sidecar_message_tells_the_user_to_open_and_close_the_book() {
+        let (_d, book, root) = setup();
+        fs::write(sidecar(&book, "-journal"), b"").unwrap();
+        let err = run(&book, &root, &payload(), Hooks::default()).unwrap_err();
+        assert_eq!(err.code, PushRefusalCode::Locked);
+        assert!(
+            err.message.contains("open and close it in GnuCash"),
+            "sidecar message missing the open-and-close hint"
+        );
     }
 
     #[test]

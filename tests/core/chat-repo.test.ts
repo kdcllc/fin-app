@@ -129,6 +129,25 @@ describe("chat repo", () => {
     expect(listed[0]).toEqual(tc1);
   });
 
+  it("getToolCallAction returns the stored row with its action state, or null", async () => {
+    const { chat } = t.repos;
+    const c = await chat.createConversation("t", null);
+    const m = await chat.appendMessage({ conversationId: c.id, role: "assistant", content: "a" });
+    const tc = await chat.appendToolCall({
+      messageId: m.id,
+      toolName: "ledger_prepare_add_transaction",
+      args: {},
+      result: {},
+      ok: true,
+      transactionIds: [],
+      actionStatus: "pending",
+    });
+    expect(await chat.getToolCallAction(tc.id)).toEqual(tc);
+    await chat.setToolCallAction(tc.id, "confirmed", null);
+    expect((await chat.getToolCallAction(tc.id))?.actionStatus).toBe("confirmed");
+    expect(await chat.getToolCallAction(987654)).toBeNull();
+  });
+
   it("cascades conversation delete to messages and tool calls", async () => {
     const { chat } = t.repos;
     const c = await chat.createConversation("t", null);

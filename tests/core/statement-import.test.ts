@@ -876,6 +876,59 @@ describe("lines known under a previous key", () => {
   });
 });
 
+describe("equal same-day lines (IMP-B25, IMP-B43)", () => {
+  const three = () =>
+    stmt([
+      ln("pdf:2031-03-04:-500:aaaaaaaa:0", "2031-03-04", -500, "Invented Cafe"),
+      ln("pdf:2031-03-04:-500:aaaaaaaa:1", "2031-03-04", -500, "Invented Cafe"),
+      ln("pdf:2031-03-04:-500:aaaaaaaa:2", "2031-03-04", -500, "Invented Cafe"),
+    ]);
+
+  it("three equal lines in a later overlapping statement: the two known ones are already imported, one is new", async () => {
+    const earlier = stmt(three().lines.slice(0, 2));
+    await commitStatementImport(t.repos, await plan(earlier), { lines: {} });
+    const p = await plan(three());
+    expect(p.lines.map((l) => l.status)).toEqual(["already_imported", "already_imported", "new"]);
+    expect((await commitStatementImport(t.repos, p, { lines: {} })).created_count).toBe(1);
+    expect(await count("transactions")).toBe(3);
+  });
+
+  it("three equal lines against two matching transactions link two and leave one new", async () => {
+    const payee = await addPayee("Invented Cafe");
+    for (let i = 0; i < 2; i++) {
+      await addTxn("2031-03-04", payee, [
+        { account: checking.id, amount: -500 },
+        { account: uncategorized.id, amount: 500 },
+      ]);
+    }
+    const p = await plan(three());
+    expect(p.lines.map((l) => l.status).sort()).toEqual(["match", "match", "new"]);
+    const ids = p.lines.flatMap((l) => (l.status === "match" ? [l.match?.transaction_id] : []));
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("opposite-sign equal lines keep their records when the account kind flips", async () => {
+    const asBank = stmt([
+      ln("pdf:2031-03-04:700:abcdabcd:0", "2031-03-04", 700, "Invented Co"),
+      ln("pdf:2031-03-04:-700:abcdabcd:0", "2031-03-04", -700, "Invented Co"),
+    ]);
+    await commitStatementImport(t.repos, await plan(asBank), { lines: {} });
+    expect(await count("transactions")).toBe(2);
+    const asCard = stmt([
+      ln("pdf:2031-03-04:-700:abcdabcd:0", "2031-03-04", -700, "Invented Co", {
+        previous_line_key: "pdf:2031-03-04:700:abcdabcd:0",
+      }),
+      ln("pdf:2031-03-04:700:abcdabcd:0", "2031-03-04", 700, "Invented Co", {
+        previous_line_key: "pdf:2031-03-04:-700:abcdabcd:0",
+      }),
+    ]);
+    const p = await plan(asCard);
+    expect(p.lines.map((l) => l.status)).toEqual(["already_imported", "already_imported"]);
+    expect((await commitStatementImport(t.repos, p, { lines: {} })).created_count).toBe(0);
+    expect(await count("transactions")).toBe(2);
+  });
+});
+
 describe("a matched payee that is no longer live", () => {
   it("is not used by a plan made before it was archived", async () => {
     const id = await addPayee("Invented Bakery");

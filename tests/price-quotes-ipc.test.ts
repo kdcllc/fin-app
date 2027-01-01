@@ -128,7 +128,7 @@ describe("price-quotes commands against the shared fixture", () => {
     ] as const) {
       invokeMock.mockReset();
       invokeMock.mockResolvedValue(F[provider]);
-      const out = await priceQuotesFetch(provider, symbols);
+      const out = await priceQuotesFetch(provider, [...symbols]);
       expect(out).toEqual(F[provider]);
       expect(onlyCall()).toEqual(["price_quotes_fetch", { provider, symbols }]);
       expect(out.provider).toBe(provider);

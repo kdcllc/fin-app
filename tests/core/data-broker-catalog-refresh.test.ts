@@ -20,6 +20,7 @@ import {
   emailBrokersOn,
   nextLetters,
 } from "../../src/core/privacy/data-broker-queue";
+import { sendNextLetters } from "../../src/core";
 import type { Broker } from "../../src/core/privacy/data-broker-types";
 import { openTestDb, type TestDb } from "../support/test-db";
 
@@ -82,6 +83,23 @@ const reg = (over: Record<string, unknown>) => ({
   name: "Row Co",
   source: "texas registry",
   ...over,
+});
+
+describe("planCatalogRefresh row naming two brokers", () => {
+  it("applies the email to the owning broker only; both reactivate; one outcome for the row", () => {
+    const cur = [mk("a-co"), mk("b-co")];
+    const body = rowsBody({
+      both: reg({ website: "a-co.test; b-co.test", email: "privacy@a-co.test" }),
+    });
+    const p = planCatalogRefresh(body, cur, new Set(["a-co", "b-co"]), NOW);
+    expect(p.outcomes).toHaveLength(1);
+    expect(p.outcomes[0].outcome).toBe("reactivated");
+    const byId = new Map(p.changes.map((c) => [c.broker_id, c]));
+    expect(byId.get("a-co")?.kind).toBe("reactivated");
+    expect(byId.get("b-co")?.kind).toBe("reactivated");
+    expect(byId.get("a-co")?.after?.privacy_email).toBe("privacy@a-co.test");
+    expect(byId.get("b-co")?.after?.privacy_email).toBe("privacy@b-co.test");
+  });
 });
 
 describe("planCatalogRefresh outcomes", () => {
@@ -154,6 +172,42 @@ describe("planCatalogRefresh outcomes", () => {
       rowsBody({
         k: reg({ website: "mb-co.test", email: "", rights_url: "https://mb-co.test/o" }),
       }),
+      cur,
+      new Set(),
+      NOW,
+    );
+    expect(outcomeOf(p, "k").outcome).toBe("unchanged");
+  });
+
+  it("reactivates every current broker a site's hosts name, not only the first", () => {
+    const cur = [mk("a-co"), mk("b-co")];
+    const p = planCatalogRefresh(
+      rowsBody({ both: reg({ website: "a-co.test; b-co.test" }) }),
+      cur,
+      new Set(["a-co", "b-co"]),
+      NOW,
+    );
+    const back = p.changes.filter((c) => c.kind === "reactivated").map((c) => c.broker_id);
+    expect(back.sort()).toEqual(["a-co", "b-co"]);
+  });
+
+  it("keeps the mailbox of a matched broker when the upstream email is only whitespace", () => {
+    const cur = [mk("ws-co", { opt_out_url: null })];
+    const p = planCatalogRefresh(
+      rowsBody({ k: reg({ website: "ws-co.test", email: "   \t " }) }),
+      cur,
+      new Set(),
+      NOW,
+    );
+    expect(outcomeOf(p, "k")).toMatchObject({ outcome: "unchanged", broker_id: "ws-co" });
+    expect(outcomeOf(p, "k").reason).toBeNull();
+    expect(p.changes.filter((c) => c.kind !== "removed")).toHaveLength(0);
+  });
+
+  it("treats a padded, upper-case upstream email as the same mailbox", () => {
+    const cur = [mk("pad-co")];
+    const p = planCatalogRefresh(
+      rowsBody({ k: reg({ website: "pad-co.test", email: "  PRIVACY@Pad-Co.test  " }) }),
       cur,
       new Set(),
       NOW,
@@ -521,7 +575,20 @@ describe("applyCatalogRefresh", () => {
     expect(to(s.chg.id)).not.toBe(s.chg.privacy_email);
     // A fresh broker is default-off until the owner opts in.
     expect(to("fresh-one-test")).toBeUndefined();
-    expect(composeReminder).toBeTypeOf("function");
+    // Once sent, the reminder for that letter goes to the same overlay mailbox with real text.
+    await sendNextLetters(
+      t.repos,
+      async () => undefined,
+      () => NOW,
+    );
+    const direct = (await t.repos.privacyLetters.list()).find((l) => l.broker_id === s.chg.id)!;
+    const later = new Date("2027-03-01T10:00:00.000Z");
+    const reminder = await composeReminder(t.repos, direct, later);
+    expect(reminder).not.toBeNull();
+    expect(reminder!.recipient).toBe(`moved@${s.chg.domain}`);
+    expect(reminder!.subject.startsWith("Re: ")).toBe(true);
+    expect(reminder!.body.length).toBeGreaterThan(40);
+    expect(reminder!.body).toContain("Avery Example");
   });
 });
 
@@ -635,6 +702,62 @@ describe("active catalog", () => {
     await loadActiveCatalog(t.repos);
     expect(activeCatalog().find((b) => b.id === people.id)).toEqual(people);
     expect(unregisteredIds().size).toBe(0);
+  });
+
+  it("ignores an overlay row of the people-search kind under a new id", async () => {
+    t = openTestDb();
+    await t.repos.privacyCatalog.applyRefresh(
+      [overlay({ id: "pp-invented", kind: "people_search", tier: "people_search" })],
+      record,
+    );
+    await loadActiveCatalog(t.repos);
+    expect(activeCatalog().some((b) => b.id === "pp-invented")).toBe(false);
+  });
+});
+
+describe("refreshCatalog plans against its own load", () => {
+  it("is not steered by a load of another book while the list is being fetched", async () => {
+    const a = openTestDb();
+    const b = openTestDb();
+    try {
+      const registered = BROKER_CATALOG.filter((x) => x.kind === "registered_broker");
+      const row = (x: Broker) => reg({ website: x.domain, email: x.privacy_email ?? "" });
+      const rows: Record<string, unknown> = {};
+      for (const x of registered) rows[x.id] = row(x);
+      rows.over = reg({ website: "over-one.test", email: "privacy@over-one.test" });
+      await a.repos.privacyCatalog.applyRefresh(
+        [
+          {
+            ...mk("over-one"),
+            status: "active",
+            updated_at: "2026-12-24T10:00:00.000Z",
+          },
+        ],
+        {
+          applied_at: "2026-12-24T10:00:00.000Z",
+          source_url: "https://example.test/x",
+          registry_dates: { ca: "", or: "", tx: "" },
+          added: 0,
+          removed: 0,
+          changed: 0,
+          reactivated: 0,
+          unchanged: 0,
+          skipped: 0,
+        },
+      );
+      const planned = await refreshCatalog(
+        a.repos,
+        async () => {
+          await loadActiveCatalog(b.repos); // the open book switched while the fetch ran
+          return rowsBody(rows);
+        },
+        NOW,
+      );
+      expect(planned.outcomes.find((o) => o.upstream_id === "over")?.outcome).toBe("unchanged");
+    } finally {
+      a.close();
+      b.close();
+    }
   });
 });
 

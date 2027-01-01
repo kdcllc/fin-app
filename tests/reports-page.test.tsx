@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fs from "node:fs";
@@ -19,14 +18,22 @@ vi.mock("echarts", () => ({
   })),
 }));
 
-const exportReportPdfMock = vi.fn(async () => undefined);
-const exportReportCsvMock = vi.fn(async () => undefined);
-const exportReportXlsxMock = vi.fn(async () => undefined);
+const exportReportPdfMock = vi.fn<(path: string, spec: ReportPdfSpec) => Promise<void>>(
+  async () => undefined,
+);
+const exportReportCsvMock = vi.fn<(path: string, content: string) => Promise<void>>(
+  async () => undefined,
+);
+const exportReportXlsxMock = vi.fn<(path: string, spec: ReportXlsxSpec) => Promise<void>>(
+  async () => undefined,
+);
 const pickSavePathMock = vi.fn(async () => null as string | null);
 
 import * as core from "../src/core";
 import { AccountChangesContext } from "../src/account-changes";
 import { ReportsPage } from "../src/pages/ReportsPage";
+import type { ReportPdfSpec } from "../src/report-pdf";
+import type { ReportXlsxSpec } from "../src/report-xlsx";
 import { REPORT_TYPES, resolveQueryWindow } from "../src/pages/reports-page-utils";
 import { buildReportFilter } from "../src/pages/reports-page-utils";
 import { REPORT_FIXTURE_ALL_TIME, seedReportingFixture } from "./support/report-fixture";
@@ -51,7 +58,7 @@ describe("resolveQueryWindow", () => {
 
 describe("ReportsPage", () => {
   let fixtureDb: TestDb | null = null;
-  let runReportQuerySpy: ReturnType<typeof vi.spyOn>;
+  let runReportQuerySpy: MockInstance<typeof core.runReportQuery>;
 
   beforeEach(() => {
     fixtureDb = openTestDb();
@@ -439,6 +446,8 @@ describe("ReportsPage", () => {
     const user = userEvent.setup();
 
     await user.selectOptions(screen.getByLabelText("Window preset"), "custom");
+    // Let the run for the new preset finish first, so no older result can land after the edits.
+    await waitFor(() => expect(screen.queryAllByText("Loading report…")).toHaveLength(0));
     fireEvent.change(screen.getByLabelText("Custom from date"), {
       target: { value: "2026-12-31" },
     });
@@ -451,7 +460,7 @@ describe("ReportsPage", () => {
     const from = screen.getByLabelText("Custom from date");
     expect(from.getAttribute("aria-invalid")).toBe("true");
     expect(from.getAttribute("aria-describedby")).toBe(message.id);
-    expect(screen.queryByRole("table")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
     expect(runReportQuerySpy).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -694,8 +703,8 @@ describe("ReportsPage", () => {
     if (!result) throw new Error("missing runReportQuery result");
     const queryRows = await result.value;
     if (!queryRows) throw new Error("runReportQuery returned nothing");
-    expect(specArg.tableRows.map((row: { totalCents: number }) => row.totalCents)).toEqual(
-      queryRows.map((row) => row.total_cents),
+    expect(specArg.tableRows.map((row) => row.totalCents)).toEqual(
+      queryRows.map((row: core.ReportRow) => row.total_cents),
     );
   });
 
@@ -725,10 +734,11 @@ describe("ReportsPage", () => {
     const queryRows = await result.value;
     if (!queryRows) throw new Error("runReportQuery returned nothing");
     expect(
-      specArg.rows.map(
-        (row: { cells: Array<{ amountCents?: number }> }) => row.cells[1]?.amountCents,
-      ),
-    ).toEqual(queryRows.map((row) => row.total_cents));
+      specArg.rows.map((row) => {
+        const cell = row.cells[1];
+        return cell?.kind === "cents" ? cell.amountCents : undefined;
+      }),
+    ).toEqual(queryRows.map((row: core.ReportRow) => row.total_cents));
   });
 
   it("exports report table csv using formatReportCsv content", async () => {
@@ -1012,7 +1022,7 @@ describe("ReportsPage account view selector", () => {
   const NOTICE =
     "This view has no bank, card, loan or expense accounts, so reports are not limited by it.";
   let fixtureDb: TestDb | null = null;
-  let runReportQuerySpy: ReturnType<typeof vi.spyOn>;
+  let runReportQuerySpy: MockInstance<typeof core.runReportQuery>;
 
   beforeEach(() => {
     fixtureDb = openTestDb();

@@ -334,7 +334,7 @@ const GNUCASH_TABS: Array<[string, string, (m: string | null, c: () => void) => 
           }
           gnucashAccounts={[]}
           blocked={false}
-          blockingReason={null}
+          blockingReason=""
           onRelink={vi.fn()}
         />
       ),

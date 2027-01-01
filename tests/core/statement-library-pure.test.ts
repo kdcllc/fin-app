@@ -2,6 +2,8 @@
 import { describe, expect, it } from "vitest";
 import {
   StatementLibraryError,
+  archiveFolderName,
+  archiveFolderOf,
   buildMonthGrid,
   chunkPageText,
   cosineSimilarity,
@@ -10,8 +12,11 @@ import {
   guessMonthFromFileName,
   guessStatementMonth,
   isStatementLibraryFile,
+  ftsQueryFor,
   rankChunks,
+  statementEmbedKey,
   statementYearRange,
+  withEmbedPrefix,
   type StatementFile,
   type StoredStatementChunk,
 } from "../../src/core";
@@ -31,6 +36,7 @@ function file(id: number, periodMonth: string | null): StatementFile {
     indexedModel: null,
     indexedAt: null,
     indexError: null,
+    monthGuessFailedHash: null,
     createdAt: "2025-01-01 00:00:00",
   };
 }
@@ -243,5 +249,36 @@ describe("month grid", () => {
     expect(statementYearRange(files, 2026)).toEqual([2024, 2025, 2026]);
     expect(statementYearRange([file(1, null)], 2026)).toEqual([2026]);
     expect(statementYearRange([], 2026)).toEqual([2026]);
+  });
+  it("always includes the current year, even when every dated file is later", () => {
+    expect(statementYearRange([file(1, "2028-02")], 2026)).toEqual([2026, 2027, 2028]);
+    expect(statementYearRange([file(1, "2026-02")], 2026)).toEqual([2026]);
+  });
+});
+
+describe("embedding model key and prefixes", () => {
+  it("prefixes only the nomic-embed-text family and gives it its own key", () => {
+    expect(withEmbedPrefix("nomic-embed-text:latest", "query", "rent")).toBe("search_query: rent");
+    expect(withEmbedPrefix("Nomic-Embed-Text", "document", "rent")).toBe("search_document: rent");
+    expect(withEmbedPrefix("mxbai-embed-large", "query", "rent")).toBe("rent");
+    expect(statementEmbedKey("nomic-embed-text")).not.toBe("nomic-embed-text");
+    expect(statementEmbedKey("mxbai-embed-large")).toBe("mxbai-embed-large");
+  });
+});
+
+describe("archive folders and the keyword query", () => {
+  it("names folders like the Rust sanitizer and reads the folder from a path", () => {
+    expect(archiveFolderName("Harbor/Checking: 1")).toBe("Harbor_Checking_ 1");
+    expect(archiveFolderName("  ..  ")).toBe("Unassigned");
+    expect(archiveFolderOf("/book/statements/Old Name/2024/Old Name 2024-01.pdf")).toBe("Old Name");
+    expect(archiveFolderOf("C:\\book\\statements\\Old Name\\2024\\x.pdf")).toBe("Old Name");
+    expect(archiveFolderOf("/elsewhere/2024/x.pdf")).toBeNull();
+    expect(archiveFolderOf("/book/statements/Acct/misc/x.pdf")).toBeNull();
+  });
+
+  it("builds a quoted OR query from the words, or null without any", () => {
+    expect(ftsQueryFor("Rent, paid: 2025!")).toBe('"rent" OR "paid" OR "2025"');
+    expect(ftsQueryFor("a ? !")).toBeNull();
+    expect(ftsQueryFor('say "NEAR(x)"')).toBe('"say" OR "near"');
   });
 });

@@ -103,8 +103,8 @@ import {
   type LlmConfig,
   type OcrModelsDownloader,
 } from "./statements/pdf-import/usePdfImport";
-import { archiveFeedback, archiveSource } from "./import/archive-source";
-import { registerImportedStatement } from "../statement-library";
+import { archiveFeedback, archiveSource, type ArchiveOutcome } from "./import/archive-source";
+import { archiveLabelFor, registerImportedStatement } from "../statement-library";
 import { libraryErrorText } from "./statement-library/use-statement-library";
 import type { EmbeddedImporterProps } from "./import-hub/embedded";
 
@@ -514,6 +514,31 @@ export function StatementsPage({
   const activeReview =
     review !== null && review.base === base && review.accountId === targetId ? review : null;
   const plan = activeReview?.plan ?? null;
+  // Whether the plan's statement balance is already the newest one on record for the account
+  // (looked up per plan, so a plan never shows the answer of an older one).
+  const [balanceCheck, setBalanceCheck] = useState<{
+    plan: StatementImportPlan;
+    recorded: boolean;
+  } | null>(null);
+  useEffect(() => {
+    const balance = plan?.ledger_balance ?? null;
+    if (plan === null || balance === null) return;
+    let live = true;
+    repos.statements
+      .latestStatementBalance(plan.account_id)
+      .then((last) => {
+        if (!live) return;
+        const recorded =
+          last !== null && last.amount_cents === balance.amount_cents && last.date === balance.date;
+        setBalanceCheck({ plan, recorded });
+      })
+      .catch(() => {
+        if (live) setBalanceCheck({ plan, recorded: false });
+      });
+    return () => {
+      live = false;
+    };
+  }, [plan, repos]);
   const planCurrent =
     activeReview !== null &&
     activeReview.statement === statement &&
@@ -1076,23 +1101,41 @@ export function StatementsPage({
   const importCount = reviewable.filter((l) => choices[l.line_key]?.action !== "ignore").length;
   const lookingUpCategory = [...openLookups.values()].some((id) => id === targetId);
   // A statement balance alone is worth recording: it starts a reconcile.
+  const balanceRecorded = plan !== null && balanceCheck?.plan === plan && balanceCheck.recorded;
+  // Until the lookup answers, the balance-only button stays off rather than offering a repeat.
+  const balanceUnknown =
+    plan !== null &&
+    plan.ledger_balance !== null &&
+    reviewable.length === 0 &&
+    balanceCheck?.plan !== plan;
   const nothingToImport =
-    plan === null || !planCurrent || reviewable.length > 0 || plan.ledger_balance !== null
+    plan === null ||
+    !planCurrent ||
+    reviewable.length > 0 ||
+    (plan.ledger_balance !== null && !balanceRecorded)
       ? null
       : plan.lines.length === 0
-        ? "This statement has no transactions to import."
-        : "Every line was imported or skipped before.";
+        ? `This statement has no transactions to import${balanceRecorded ? ", and its balance is already recorded" : ""}.`
+        : `Every line was imported or skipped before${balanceRecorded ? ", and the statement balance is already recorded" : ""}.`;
   const commitLabel =
     plan === null
       ? "Import"
-      : importCount > 0 || (reviewable.length === 0 && plan.ledger_balance === null)
+      : importCount > 0 ||
+          (reviewable.length === 0 && (plan.ledger_balance === null || balanceRecorded))
         ? `Import ${importCount} ${plural(importCount, "transaction", "transactions")}`
         : reviewable.length > 0
           ? `Save ${reviewable.length} skipped ${plural(reviewable.length, "line", "lines")}`
           : "Record statement balance";
 
   async function handleCommit() {
-    if (plan === null || !planCurrent || lookingUpCategory || nothingToImport !== null) return;
+    if (
+      plan === null ||
+      !planCurrent ||
+      lookingUpCategory ||
+      nothingToImport !== null ||
+      balanceUnknown
+    )
+      return;
     const lines: Record<string, LineDecision> = {};
     for (const line of reviewable) {
       const c = choices[line.line_key];
@@ -1160,37 +1203,46 @@ export function StatementsPage({
           originalName,
         );
         let registerWarning: string | null = null;
-        void archiveSource({
-          sourcePath,
-          accountLabel: archiveAccountLabel(accountName),
-          year: archiveYear(plan.period_end, null, new Date()),
-          ...(targetName !== originalName ? { targetName } : {}),
-          record: async (archive) => {
-            await repos.statements.setArchive(result.import_id, archive);
-            // Registered here so it never depends on the page still being mounted. An error is
-            // caught: it must not escape, or the archive would be reported as failed.
-            try {
-              await registerImportedStatement({
-                repos,
-                importId: result.import_id,
-                accountId: plan.account_id,
-                archivedPath: archive.archived_path,
-                sha256: archive.archived_sha256,
-                periodEnd: plan.period_end,
-              });
-            } catch (e) {
-              registerWarning = `Imported and archived, but the statement could not be added to the library: ${libraryErrorText(e)}`;
-            }
-          },
-        }).then((outcome) => {
-          if (!mounted.current) return;
-          const feedback =
-            outcome.kind === "archived" && registerWarning !== null
-              ? { tone: "warning" as const, text: registerWarning }
-              : archiveFeedback(outcome);
-          if (archiveNoteSeq.current === seq) setArchiveNote(feedback);
-          if (outcome.kind === "archived") reloadHistory();
-        });
+        // The folder label is collision-safe: two accounts whose names sanitize alike never share one.
+        void archiveLabelFor(repos, plan.account_id, accountName ?? "")
+          .then((folderLabel) =>
+            archiveSource({
+              sourcePath,
+              accountLabel: folderLabel,
+              year: archiveYear(plan.period_end, null, new Date()),
+              ...(targetName !== originalName ? { targetName } : {}),
+              record: async (archive) => {
+                await repos.statements.setArchive(result.import_id, archive);
+                // Registered here so it never depends on the page still being mounted. An error is
+                // caught: it must not escape, or the archive would be reported as failed.
+                try {
+                  await registerImportedStatement({
+                    repos,
+                    importId: result.import_id,
+                    accountId: plan.account_id,
+                    archivedPath: archive.archived_path,
+                    sha256: archive.archived_sha256,
+                    periodEnd: plan.period_end,
+                  });
+                } catch (e) {
+                  registerWarning = `Imported and archived, but the statement could not be added to the library: ${libraryErrorText(e)}`;
+                }
+              },
+            }),
+          )
+          .catch((e: unknown): ArchiveOutcome => ({
+            kind: "failed",
+            reason: e instanceof Error ? e.message : String(e),
+          }))
+          .then((outcome) => {
+            if (!mounted.current) return;
+            const feedback =
+              outcome.kind === "archived" && registerWarning !== null
+                ? { tone: "warning" as const, text: registerWarning }
+                : archiveFeedback(outcome);
+            if (archiveNoteSeq.current === seq) setArchiveNote(feedback);
+            if (outcome.kind === "archived") reloadHistory();
+          });
       }
       // Committed first, so the cleared plan is never planned again.
       setCommitted(true);
@@ -1580,6 +1632,7 @@ export function StatementsPage({
                     !planCurrent ||
                     lookingUpCategory ||
                     nothingToImport !== null ||
+                    balanceUnknown ||
                     (format === "pdf" && !pdfImportAllowed(readiness, pdf.confirmed))
                   }
                   aria-describedby={nothingToImport !== null ? importReasonId : undefined}

@@ -4,8 +4,8 @@
  * audits (`_memory/work/goals/ui-polish-window-entities-archive/audit/`).
  * Each test names the findings row it guards as `NN#row`.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "../support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../../src/settings";
@@ -27,10 +27,11 @@ import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
 
-const openBookMock = vi.fn(async () => ({ db: t.db, repos: t.repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: t.db, repos: t.repos }));
 const settingsValue: AppSettings = {
   bookPath: "/tmp/fin-app/fin-app.db",
   bookMode: "local",
+  lastSharedPath: null,
   defaultYear: null,
   backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
 };
@@ -45,7 +46,7 @@ vi.mock("echarts", () => ({
 }));
 vi.mock("../../src/book", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/book")>()),
-  openBook: () => openBookMock(),
+  openBook: (path: string) => openBookMock(path),
 }));
 vi.mock("../../src/backup", () => ({
   runScheduledBackupIfDue: vi.fn(async () => ({ status: "skipped", reason: "disabled" })),

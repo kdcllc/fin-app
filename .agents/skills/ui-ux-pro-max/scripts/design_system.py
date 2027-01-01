@@ -16,6 +16,7 @@ Usage:
 """
 
 import csv
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import tempfile
 import unicodedata
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 from core import search, DATA_DIR
 from reasoning_contract import apply_decision_rules, parse_decision_rules
 
@@ -84,18 +86,24 @@ def _chinese_script(lang: str):
     parts = [p.lower() for p in str(lang or "").replace("_", "-").split("-") if p]
     if not parts or parts[0] != "zh":
         return None
-    if "hant" in parts or any(p in {"tw", "hk", "mo"} for p in parts[1:]):
-        return "hant"
-    if "hans" in parts or any(p in {"cn", "sg", "my"} for p in parts[1:]):
-        return "hans"
+    # In BCP 47 tags the explicit script precedes the region.
+    for subtag in parts[1:]:
+        if subtag in _CHINESE_TYPOGRAPHY:
+            return subtag
+        if subtag in {"tw", "hk", "mo"}:
+            return "hant"
+        if subtag in {"cn", "sg", "my"}:
+            return "hans"
     return None
 
 
 def resolve_preview_locale(text: str, lang: str = None, direction: str = None) -> tuple:
     """Resolve preview language and direction; only letters count for inference."""
-    if lang:
-        default_direction = "rtl" if lang.split("-")[0].lower() in _RTL_LANGUAGES else "ltr"
-        return lang, direction or default_direction
+    normalized_lang = str(lang).strip().replace("_", "-") if lang is not None else ""
+    if normalized_lang:
+        primary_subtag = normalized_lang.split("-")[0].lower()
+        default_direction = "rtl" if primary_subtag in _RTL_LANGUAGES else "ltr"
+        return normalized_lang, direction or default_direction
 
     for character in text:
         if not character.isalpha() or unicodedata.bidirectional(character) not in {"R", "AL"}:
@@ -365,15 +373,27 @@ def _style_is_dark_primary(style: dict) -> bool:
     return any(marker in declared for marker in _DARK_PRIMARY_MARKERS)
 
 
+def _is_negated_dark(match) -> bool:
+    return bool(match["negated"]) and not match["light"]
+
+
+def _strip_negated_dark(query: str) -> str:
+    """Drop "without dark mode"-style phrases so they do not read as a dark request."""
+    if not query or not any(_is_negated_dark(match) for match in _THEME_QUERY_RE.finditer(query)):
+        return query
+    return " ".join(_THEME_QUERY_RE.sub(
+        lambda match: " " if _is_negated_dark(match) else match.group(0), query).split())
+
+
 def _query_wants_dark(query: str) -> bool:
     """True when the query explicitly asks for a dark theme."""
-    lowered = (query or "").lower()
+    lowered = (_strip_negated_dark(query) or "").lower()
     # Anchor at a word start so "homeschooled" or "water-cooled" is not "oled".
     return any(re.search(r"(?<!\w)" + re.escape(marker), lowered)
                for marker in _DARK_QUERY_MARKERS)
 
 
-def _light_mode_search_query(query: str) -> str | None:
+def _light_mode_search_query(query: str) -> Optional[str]:
     """Separate an explicit light-only request from the product search terms."""
     query = query or ""
     requests = [match for match in _THEME_QUERY_RE.finditer(query) if not match["negated"]]
@@ -510,6 +530,24 @@ def _button_outline_text_color(colors: dict) -> str:
     return colors.get("foreground") or primary
 
 
+class DataFileError(Exception):
+    """A data file the design system depends on is missing or unreadable."""
+
+
+def _read_csv_rows(filepath: Path) -> list:
+    """Read every row of a required CSV, raising DataFileError on failure."""
+    if not filepath.is_file():
+        raise DataFileError(f"Required data file not found: {filepath}")
+    try:
+        with open(filepath, 'r', encoding='utf-8', newline='') as f:
+            rows = list(csv.DictReader(f))
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise DataFileError(f"Unable to read required data file: {filepath}") from exc
+    if not rows:
+        raise DataFileError(f"Required data file is empty: {filepath}")
+    return rows
+
+
 # ============ DESIGN SYSTEM GENERATOR ============
 class DesignSystemGenerator:
     """Generates design system recommendations from aggregated searches."""
@@ -522,44 +560,28 @@ class DesignSystemGenerator:
 
     def _load_reasoning(self) -> list:
         """Load reasoning rules from CSV."""
-        filepath = DATA_DIR / REASONING_FILE
-        if not filepath.exists():
-            return []
-        with open(filepath, 'r', encoding='utf-8') as f:
-            return list(csv.DictReader(f))
+        return _read_csv_rows(DATA_DIR / REASONING_FILE)
 
     def _load_styles(self) -> list:
-        filepath = DATA_DIR / "styles.csv"
-        if not filepath.exists():
-            return []
-        with open(filepath, 'r', encoding='utf-8') as f:
-            return list(csv.DictReader(f))
+        return _read_csv_rows(DATA_DIR / "styles.csv")
 
     @staticmethod
     def _typography_row(pairing_name: str) -> dict:
         """Return the typography.csv row with this Font Pairing Name ({} if absent)."""
-        filepath = DATA_DIR / "typography.csv"
-        if not filepath.exists():
-            return {}
-        with open(filepath, 'r', encoding='utf-8') as f:
-            for row in csv.DictReader(f):
-                if row.get("Font Pairing Name", "").strip().casefold() == pairing_name.casefold():
-                    return row
+        for row in _read_csv_rows(DATA_DIR / "typography.csv"):
+            if row.get("Font Pairing Name", "").strip().casefold() == pairing_name.casefold():
+                return row
         return {}
 
     def _load_landing_patterns(self) -> dict:
-        filepath = DATA_DIR / "landing.csv"
-        if not filepath.exists():
-            return {}
-        with open(filepath, 'r', encoding='utf-8') as f:
-            lookup = {}
-            for row in csv.DictReader(f):
-                identities = [row.get("Pattern ID", ""), row.get("Pattern Name", "")]
-                identities.extend(row.get("Aliases", "").split("|"))
-                for identity in identities:
-                    if identity.strip():
-                        lookup[identity.strip().casefold()] = row
-            return lookup
+        lookup = {}
+        for row in _read_csv_rows(DATA_DIR / "landing.csv"):
+            identities = [row.get("Pattern ID", ""), row.get("Pattern Name", "")]
+            identities.extend(row.get("Aliases", "").split("|"))
+            for identity in identities:
+                if identity.strip():
+                    lookup[identity.strip().casefold()] = row
+        return lookup
 
     @staticmethod
     def _build_style_lookup(styles: list) -> dict:
@@ -620,6 +642,9 @@ class DesignSystemGenerator:
                     domain, config["max_results"])
             else:
                 results[domain] = search(query, domain, config["max_results"])
+        for result in results.values():
+            if result.get("error"):
+                raise DataFileError(result["error"])
         return results
 
     def _find_reasoning_rule(self, category: str) -> dict:
@@ -737,10 +762,12 @@ class DesignSystemGenerator:
         density_info = _resolve_dial("density", density)
         light_mode_query = _light_mode_search_query(query)
         explicit_light = light_mode_query is not None
-        search_query = light_mode_query if explicit_light else query
+        search_query = light_mode_query if explicit_light else _strip_negated_dark(query)
 
         # Step 1: First search product to get category
         product_result = search(search_query, "product", 1)
+        if product_result.get("error"):
+            raise DataFileError(product_result["error"])
         product_results = product_result.get("results", [])
         category = "General"
         if product_results:
@@ -802,7 +829,7 @@ class DesignSystemGenerator:
         best_typography = typography_results[0] if typography_results else {}
 
         preview_lang, preview_direction = resolve_preview_locale(query, lang=lang)
-        if not lang and not ui_direction and preview_lang == "en" and project_name:
+        if not (lang and str(lang).strip()) and not ui_direction and preview_lang == "en" and project_name:
             preview_lang, preview_direction = resolve_preview_locale(project_name)
         # A Chinese UI needs CJK fonts; the mood-ranked Latin pairing cannot render it.
         chinese_script = _chinese_script(preview_lang)
@@ -827,6 +854,8 @@ class DesignSystemGenerator:
         motion_snippet = {}
         if motion_info:
             motion_result = search(f"{query} {motion_info['tier']}", "gsap", 5)
+            if motion_result.get("error"):
+                raise DataFileError(motion_result["error"])
             motion_matches = motion_result.get("results", [])
             tiered = [m for m in motion_matches if m.get("Intensity Tier") == motion_info["tier"]]
             if tiered:
@@ -1536,14 +1565,33 @@ def generate_design_system(query: str, project_name: str = None, output_format: 
 
 
 # ============ PERSISTENCE FUNCTIONS ============
+# Keeps persisted names far below the 255-byte file name limit and Windows'
+# 260-character path limit, even with ".md" and the temp-file affixes added.
+MAX_SLUG_LENGTH = 80
+
+
 def safe_slug(name, fallback: str = "default") -> str:
     """Slugify a name into a single safe path segment.
 
-    Only [a-z0-9_-] survives; every other character (including '/', '\\' and
-    '.') collapses into '-'. This makes path traversal via project/page names
+    Only letters, digits, combining marks, '_' and '-' survive (Unicode included,
+    so non-ASCII names stay distinct); every other character (including '/', '\\'
+    and '.') collapses into '-'. This makes path traversal via project/page names
     (e.g. "../../etc") impossible — the slug can never leave its parent dir.
+
+    Slugs longer than MAX_SLUG_LENGTH bytes are cut and end with a short hash of
+    the full slug, so long names still map to distinct, writable paths.
     """
-    slug = re.sub(r'[^a-z0-9_-]+', '-', str(name).lower()).strip('-')
+    name = unicodedata.normalize("NFC", str(name).lower())
+    # \w drops combining marks (Devanagari, Thai, Arabic vowel signs), which would
+    # merge e.g. कि and की; keep them attached to their base letter
+    kept = "".join(c if c.isalnum() or c in "_-" or unicodedata.category(c).startswith("M") else "-"
+                   for c in name)
+    slug = re.sub(r'-+', '-', kept).strip('-')
+    # File name limits count bytes, and a non-ASCII character takes 2 to 4 of them
+    raw = slug.encode("utf-8")
+    if len(raw) > MAX_SLUG_LENGTH:
+        digest = hashlib.sha1(raw).hexdigest()[:8]
+        slug = f"{raw[:MAX_SLUG_LENGTH - 9].decode('utf-8', 'ignore').rstrip('-')}-{digest}"
     return slug or fallback
 
 

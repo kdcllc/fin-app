@@ -4,7 +4,6 @@
  * Import nav -> choose file -> review -> Import n lines -> success -> Reconcile -> prefill.
  * The file dialog returns a fixture path and the Rust file read returns the fixture bytes.
  */
-import React from "react";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -95,6 +94,7 @@ describe("statement import flow", () => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
       bookMode: "local",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
     };

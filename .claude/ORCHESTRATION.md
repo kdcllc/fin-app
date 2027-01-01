@@ -178,6 +178,14 @@ At the same moment the orchestrator saves `git rev-parse HEAD` to
 | `github-actions-hardening` | Supporting | Security review of GitHub Actions workflows (`github/awesome-copilot`) |
 | `web-design-guidelines` | Supporting | Web Interface Guidelines review for UI code: accessibility, UX |
 | `ui-ux-pro-max` | Supporting | UI/UX design guidance: layout, typography, color, charts, accessibility |
+| `frontend-design` | Supporting | Intentional visual direction, typography and layout for UI work |
+| `accessibility` | Supporting | WCAG 2.2 audit and fixes: keyboard, focus, labels, contrast, screen readers |
+| `rust-testing` | Supporting | Rust unit, integration, async and property-based test patterns |
+| `grill-me` | Supporting | Optional Phase 1 interview to sharpen a fuzzy plan or design |
+| `software-design` | Supporting | Design gates (lint, types, dependency rules); only when a goal adds or fixes gates; ask the user first |
+| `setup-ts-deep-modules` | Supporting | dependency-cruiser deep-module wiring; user-invoked only, never from a task package |
+| `implement` | Supporting | Not routed: the kit `implementer` agent covers this role |
+| `autonomous-parallel-delivery` | Supporting | Not routed: its parallelism defaults conflict with the CLAUDE.md hard token limits |
 
 > `goal-criteria`, `task-criteria`, `qa-criteria`, `test-ladder`, `dispatch-budget`, `align-docs`,
 > `ship-pr`, and `auto-loop` set `disable-model-invocation: true` — they load via
@@ -585,6 +593,7 @@ browser tool exists, the collector records `visual QA not run (no browser tool)`
 - Tauri desktop UI (the only user-facing surface) — evidence per the `tauri-qa-testing`
   skill: dev-server output, screenshots of the affected views captured via the Vite dev
   URL, browser console logs, and direct SQLite verification of the app database state
+- UX review lens for the affected views: the `web-design-guidelines` and `accessibility` skills (WCAG 2.2 keyboard, focus, labels, contrast) and the `ui-ux-pro-max` guidance
 
 ```mermaid
 flowchart TD
@@ -1114,6 +1123,7 @@ Scoped-rule delivery to subagents varies by harness; in a Claude Code field obse
 | `.claude/rules/rust-backend.md` | Rust backend conventions (GnuCash access, no float money) | When a task's `writes` match `src-tauri/**/*.rs` |
 | `.claude/rules/typescript-ui.md` | TypeScript/UI conventions (no SQL in UI, integer cents) | When a task's `writes` match `**/*.{ts,tsx}` |
 | `.claude/rules/tests.md` | Test conventions (fixtures and temp dirs only) | When a task's `writes` match `**/*.{test,spec}.{ts,tsx}` or `src-tauri/**/*test*` |
+| `.claude/rules/ux.md` + UX skills (`frontend-design`, `ui-ux-pro-max`, `web-design-guidelines`, `accessibility`, `vercel-react-best-practices`, `tauri-qa-testing`) | Mandatory UX skill set | When a task's `writes` match `src/pages/**`, `src/components/**`, `src/shell/**`, `src/styles/**`, `src/help/**`, `src/*.tsx`, `**/*.css` or the task changes what a user sees |
 
 ### Quality Checks
 
