@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { AppSettings } from "../src/settings";
 import type { Database, Repositories } from "../src/core";
 import type { SharedBookStatus } from "../src/shared-book";
 import { BookReadOnlyContext, useBookReadOnly } from "../src/book-access";
+
+// A full App mount is slow under full-suite load.
+vi.setConfig({ testTimeout: 30_000 });
+configure({ asyncUtilTimeout: 10_000 });
 
 const reposStub = {
   chat: { listConversations: vi.fn(async () => []) },

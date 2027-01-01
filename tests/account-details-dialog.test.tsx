@@ -163,7 +163,7 @@ describe("AccountDetailsDialog loading", () => {
   });
 
   it("keeps General working when bank details fail, and leaves stored details untouched", async () => {
-    await seedDetails(checking.id, { bank_name: "Chase", routing_number: ROUTING });
+    await seedDetails(checking.id, { bank_name: "Harborline Bank", routing_number: ROUTING });
     const repos = reposWith({
       bankDetails: { get: vi.fn(async () => Promise.reject(new Error("nope"))) },
     });
@@ -176,7 +176,7 @@ describe("AccountDetailsDialog loading", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect((await t.repos.ledger.getAccount(checking.id))?.name).toBe("Renamed");
     expect(await t.repos.bankDetails.get(checking.id)).toMatchObject({
-      bank_name: "Chase",
+      bank_name: "Harborline Bank",
       routing_number: ROUTING,
     });
   });
@@ -224,13 +224,13 @@ async function expectVisibleFailure(message: string) {
 
 describe("AccountDetailsDialog view", () => {
   it("shows General, Bank details, Contact and Notes with Not set for empty fields", async () => {
-    await seedDetails(checking.id, { bank_name: "Chase", phone: "555-0100" });
+    await seedDetails(checking.id, { bank_name: "Harborline Bank", phone: "555-0100" });
     await open({ mode: "view", accountId: checking.id });
     for (const name of ["General", "Bank details", "Contact", "Notes"]) {
       expect(screen.getByRole("heading", { level: 3, name })).toBeTruthy();
     }
     expect(screen.getByText("Bank name")).toBeTruthy();
-    expect(screen.getByText("Chase")).toBeTruthy();
+    expect(screen.getByText("Harborline Bank")).toBeTruthy();
     expect(screen.getByText("Wire routing number")).toBeTruthy();
     expect(screen.getAllByText("Not set").length).toBeGreaterThan(3);
     expect(screen.getByText("Asset")).toBeTruthy();
@@ -238,7 +238,10 @@ describe("AccountDetailsDialog view", () => {
   });
 
   it("labels the lender for a credit card and hides routing fields", async () => {
-    await seedDetails(card.id, { bank_name: "Chase", account_number: "4111111111111111" });
+    await seedDetails(card.id, {
+      bank_name: "Harborline Bank",
+      account_number: "4111111111111111",
+    });
     await open({ mode: "view", accountId: card.id });
     expect(screen.getByText("Lender")).toBeTruthy();
     expect(screen.queryByText("Bank name")).toBeNull();
@@ -373,7 +376,7 @@ describe("AccountDetailsDialog view", () => {
   });
 
   it("renders a stored non-http website as plain text", async () => {
-    await seedDetails(checking.id, { bank_name: "Chase" });
+    await seedDetails(checking.id, { bank_name: "Harborline Bank" });
     await t.db.execute("UPDATE account_bank_details SET website = ? WHERE account_id = ?", [
       "ftp://files.example.com",
       checking.id,
@@ -467,7 +470,7 @@ describe("AccountDetailsDialog form", () => {
   });
 
   it("never sends hidden fields and keeps stored details for a hidden subtype", async () => {
-    await seedDetails(checking.id, { routing_number: ROUTING, bank_name: "Chase" });
+    await seedDetails(checking.id, { routing_number: ROUTING, bank_name: "Harborline Bank" });
     const { user } = await open({ mode: "edit", accountId: checking.id });
     expect(
       screen.queryByText("Saved bank details are kept but hidden for this subtype."),
@@ -482,7 +485,7 @@ describe("AccountDetailsDialog form", () => {
     expect((await t.repos.ledger.getAccount(checking.id))?.subtype).toBe("cash");
     expect(await t.repos.bankDetails.get(checking.id)).toMatchObject({
       routing_number: ROUTING,
-      bank_name: "Chase",
+      bank_name: "Harborline Bank",
     });
   });
 
@@ -655,10 +658,10 @@ describe("AccountDetailsDialog form", () => {
       Promise.reject(new Error("disk full")),
     );
     const { user } = await open({ mode: "edit", accountId: checking.id }, {}, false, repos);
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("disk full")).toBeTruthy();
-    expect((screen.getByLabelText("Bank name") as HTMLInputElement).value).toBe("Chase");
+    expect((screen.getByLabelText("Bank name") as HTMLInputElement).value).toBe("Harborline Bank");
     expect(onSaved).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -675,7 +678,7 @@ describe("AccountDetailsDialog form", () => {
     });
     const repos = { ...t.repos, withTransaction: slow } as unknown as Repositories;
     const { user } = await open({ mode: "edit", accountId: checking.id }, {}, false, repos);
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     const save = screen.getByRole("button", { name: "Save changes" });
     await user.click(save);
     expect(save.getAttribute("aria-busy")).toBe("true");
@@ -696,13 +699,13 @@ describe("AccountDetailsDialog leaving and focus", () => {
 
   it("asks before discarding changes and honours Keep editing", async () => {
     const { user } = await open({ mode: "edit", accountId: checking.id });
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByRole("heading", { name: "Discard changes?" })).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(screen.queryByRole("heading", { name: "Discard changes?" })).toBeNull();
-    expect((screen.getByLabelText("Bank name") as HTMLInputElement).value).toBe("Chase");
+    expect((screen.getByLabelText("Bank name") as HTMLInputElement).value).toBe("Harborline Bank");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(await screen.findByRole("button", { name: "Discard" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -711,17 +714,17 @@ describe("AccountDetailsDialog leaving and focus", () => {
   it("returns to view on discard when opened in view mode", async () => {
     const { user } = await open({ mode: "view", accountId: checking.id });
     await user.click(screen.getByRole("button", { name: "Edit" }));
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(await screen.findByRole("button", { name: "Discard" }));
     expect(await screen.findByRole("heading", { name: "Account details" })).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.queryByText("Chase")).toBeNull();
+    expect(screen.queryByText("Harborline Bank")).toBeNull();
   });
 
   it("keeps the form when Esc is pressed inside the confirm", async () => {
     const { user } = await open({ mode: "edit", accountId: checking.id });
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     fireEvent.keyDown(screen.getByRole("form", { name: "Account form" }), { key: "Escape" });
     const confirm = await screen.findByRole("heading", { name: "Discard changes?" });
     fireEvent.keyDown(confirm, { key: "Escape" });
@@ -746,7 +749,7 @@ describe("AccountDetailsDialog leaving and focus", () => {
       },
     } as unknown as Repositories;
     const { user } = await open({ mode: "edit", accountId: checking.id }, {}, false, repos);
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     fireEvent.keyDown(screen.getByRole("form", { name: "Account form" }), { key: "Escape" });
     expect(screen.queryByRole("heading", { name: "Discard changes?" })).toBeNull();
@@ -803,7 +806,7 @@ describe("AccountDetailsDialog fix cycle 1", () => {
       Promise.reject(new Error("disk full")),
     );
     const { user } = await open({ mode: "edit", accountId: checking.id }, {}, false, repos);
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     const message = await screen.findByText("disk full");
     await waitFor(() => expect(document.activeElement?.contains(message)).toBe(true));
@@ -874,7 +877,7 @@ describe("AccountDetailsDialog fix cycle 1", () => {
       },
     } as unknown as Repositories;
     const { user } = await open({ mode: "edit", accountId: checking.id }, {}, false, repos);
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("heading", { name: "Discard changes?" })).toBeNull();
@@ -922,7 +925,7 @@ describe("AccountDetailsDialog view and form consistency", () => {
 
   it("keeps the same field order and labels in the view and the form", async () => {
     await seedDetails(checking.id, {
-      bank_name: "Chase",
+      bank_name: "Harborline Bank",
       phone: "555-0100",
       website: "chase.com",
       address: "1 Main St",
@@ -967,7 +970,7 @@ describe("AccountDetailsDialog view and form consistency", () => {
 
   // Fails if "Notes" shows twice in the view or the form, or the textarea loses its name.
   it("shows Notes once in the view and once in the form", async () => {
-    await seedDetails(checking.id, { bank_name: "Chase", notes: "remember" });
+    await seedDetails(checking.id, { bank_name: "Harborline Bank", notes: "remember" });
     await open({ mode: "view", accountId: checking.id });
     const dialog = screen.getByRole("dialog");
     expect(visibleTexts(dialog, "h3, dt").filter((t) => t === "Notes")).toHaveLength(1);
@@ -1107,7 +1110,7 @@ describe("AccountDetailsDialog view and form consistency", () => {
   // Fails if Keep editing leaves focus on Cancel after a field was edited.
   it("returns focus to the field edited last after Keep editing", async () => {
     const { user } = await open({ mode: "edit", accountId: checking.id });
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.type(screen.getByLabelText("Phone"), "5");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(await screen.findByRole("button", { name: "Keep editing" }));
@@ -1133,7 +1136,7 @@ describe("AccountDetailsDialog view and form consistency", () => {
   // Fails if the stored or shown address loses its line break.
   it("keeps the line break of a multi-line address from the form to the view", async () => {
     const { user } = await open({ mode: "edit", accountId: checking.id });
-    await user.type(screen.getByLabelText("Bank name"), "Chase");
+    await user.type(screen.getByLabelText("Bank name"), "Harborline Bank");
     await user.type(screen.getByLabelText("Address"), "1 Test St{Enter}Springfield");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -1186,7 +1189,7 @@ describe("AccountDetailsDialog read-only gaps and spacing", () => {
 
   // Fails if a section loses its group role or accessible name.
   it("keeps every form section as a group with its accessible name", async () => {
-    await seedDetails(checking.id, { bank_name: "Chase", phone: "555-0100", notes: "n" });
+    await seedDetails(checking.id, { bank_name: "Harborline Bank", phone: "555-0100", notes: "n" });
     await open({ mode: "edit", accountId: checking.id });
     for (const name of ["General", "Bank details", "Contact", "Notes"]) {
       const group = screen.getByRole("group", { name });

@@ -130,6 +130,12 @@ export interface OpenTestDbOptions {
    * (`PRAGMA query_only`) and `applyModuleSchema` rejects with the Rust `ModuleBookReadOnly` text.
    */
   readOnly?: boolean;
+  /**
+   * Legacy path only: after the core migrations, bring every installed module (each
+   * `module_schema` row) up to its latest migration, like the Rust runner's catch-up on open.
+   * Off by default because several suites assert the legacy book stays at module version 1.
+   */
+  catchUpModules?: boolean;
 }
 
 /** Rust `ModuleBookReadOnly` text (db.rs). */
@@ -219,6 +225,17 @@ export function openTestDb(options: OpenTestDbOptions = {}): TestDb {
     }
   } else {
     applyMigrations(upTo);
+    // Mirrors the Rust runner's catch-up on open: every installed module is brought up to its
+    // latest migration (a book with the module installed gets later module migrations).
+    const hasModuleTable = raw
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'module_schema'")
+      .get();
+    if (options.catchUpModules && hasModuleTable) {
+      const installed = raw.prepare("SELECT module_id FROM module_schema").all() as {
+        module_id: string;
+      }[];
+      for (const { module_id } of installed) applyModule(module_id);
+    }
   }
 
   let readOnly = false;

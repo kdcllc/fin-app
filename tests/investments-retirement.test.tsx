@@ -41,7 +41,7 @@ type User = ReturnType<typeof userEvent.setup>;
 
 let t: TestDb;
 beforeEach(() => {
-  t = openTestDb();
+  t = openTestDb({ catchUpModules: true });
 });
 afterEach(() => {
   cleanup();
