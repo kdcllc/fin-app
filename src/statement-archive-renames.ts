@@ -1,6 +1,10 @@
 /** Background pass that renames already-archived statement files on book open (task 09). */
 import {
+  archiveAccountLabel,
+  archiveFolderName,
+  archiveFolderOf,
   planStatementArchiveRenames,
+  type ArchivedStatementRow,
   type Repositories,
   type StatementArchiveRename,
 } from "./core";
@@ -47,7 +51,8 @@ async function applyRenamed(
   try {
     await repos.withTransaction(async (tx) => {
       const rows = await tx.statements.listArchivedStatementImports();
-      for (const id of plan.importIds) {
+      // Negative ids stand for library-only (upload) rows; they have no import to update.
+      for (const id of plan.importIds.filter((i) => i > 0)) {
         const row = rows.find((r) => r.importId === id);
         await tx.statements.setArchive(id, {
           archived_path: to,
@@ -74,8 +79,32 @@ async function runPass(
     errors: 0,
     unchanged: 0,
   };
-  const rows = await repos.statements.listArchivedStatementImports();
-  const plans = planStatementArchiveRenames(rows);
+  const imports = await repos.statements.listArchivedStatementImports();
+  const library = await repos.statementLibrary.listAll();
+  const names = new Map((await repos.ledger.listAccounts()).map((a) => [a.id, a.name]));
+
+  // Remember the folder of files stored under an account's earlier name (renames keep the folder).
+  for (const file of library) {
+    if (!isLive()) return summary;
+    const folder = archiveFolderOf(file.archivedPath);
+    const name = names.get(file.accountId);
+    if (folder === null || name === undefined) continue;
+    if (folder !== archiveFolderName(archiveAccountLabel(name))) {
+      await repos.statementLibrary.addFolderAlias(file.accountId, folder);
+    }
+  }
+
+  // Uploads are renamed like imports; a negative id marks a row that has no import.
+  const uploads: ArchivedStatementRow[] = library
+    .filter((f) => f.source === "upload" && f.periodMonth !== null)
+    .map((f) => ({
+      importId: -f.id,
+      archivedPath: f.archivedPath,
+      archivedSha256: f.sha256,
+      periodEnd: `${f.periodMonth}-01`,
+      accountName: names.get(f.accountId) ?? null,
+    }));
+  const plans = planStatementArchiveRenames([...imports, ...uploads]);
   if (plans.length === 0) return summary;
   const byFrom = new Map(plans.map((p) => [p.from, p]));
   for (let i = 0; i < plans.length; i += BATCH_SIZE) {

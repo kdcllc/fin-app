@@ -4,10 +4,13 @@ import {
   decodeEmbedding,
   encodeEmbedding,
   isStatementMonth,
+  StatementFileNotFoundError,
   StatementLibraryError,
 } from "../statement-library";
 import type {
+  ChunkReadResult,
   NewStatementFile,
+  SkippedChunk,
   StatementChunkWithFile,
   StatementFile,
   StatementFileSource,
@@ -34,6 +37,7 @@ interface FileRow {
   indexed_model: string | null;
   indexed_at: string | null;
   index_error: string | null;
+  month_guess_failed_hash: string | null;
   created_at: string;
 }
 
@@ -54,7 +58,7 @@ interface ChunkRow {
 }
 
 const FILE_COLUMNS = `id, account_id, period_month, archived_path, sha256, original_name, source,
-  import_id, ending_balance_cents, page_count, indexed_model, indexed_at, index_error, created_at`;
+  import_id, ending_balance_cents, page_count, indexed_model, indexed_at, index_error, month_guess_failed_hash, created_at`;
 
 function toFile(r: FileRow): StatementFile {
   return {
@@ -71,6 +75,7 @@ function toFile(r: FileRow): StatementFile {
     indexedModel: r.indexed_model,
     indexedAt: r.indexed_at,
     indexError: r.index_error,
+    monthGuessFailedHash: r.month_guess_failed_hash,
     createdAt: r.created_at,
   };
 }
@@ -99,6 +104,7 @@ function monthOf(periodEnd: string | null): string | null {
 }
 
 const DISMISSED_KEY = "statement_library_dismissed";
+const ALIASES_KEY = "statement_library_folder_aliases";
 
 function parseDismissed(text: string | undefined): Record<string, string[]> {
   if (text === undefined) return {};
@@ -113,6 +119,24 @@ function parseDismissed(text: string | undefined): Record<string, string[]> {
   } catch {
     return {};
   }
+}
+
+function toChunk(r: ChunkRow): StatementChunkWithFile {
+  return {
+    id: r.id,
+    fileId: r.file_id,
+    page: r.page,
+    ordinal: r.ordinal,
+    text: r.text,
+    model: r.model,
+    dims: r.dims,
+    embedding: decodeEmbedding(r.embedding, r.dims),
+    accountId: r.account_id,
+    accountName: r.account_name,
+    periodMonth: r.period_month,
+    archivedPath: r.archived_path,
+    originalName: r.original_name,
+  };
 }
 
 const UPSERT_SETTING = `INSERT INTO book_settings (key, value, updated_at)
@@ -174,23 +198,107 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
     ];
   }
 
+  async function readChunks(
+    filter: Parameters<StatementLibraryRepo["chunks"]>[0],
+    match?: { query: string; limit: number },
+  ): Promise<ChunkReadResult> {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (match !== undefined) {
+      where.push("statement_chunks_fts MATCH ?");
+      params.push(match.query);
+    }
+    if (filter.accountId !== undefined) {
+      where.push("f.account_id = ?");
+      params.push(filter.accountId);
+    }
+    if (filter.fromMonth !== undefined) {
+      where.push("f.period_month >= ?");
+      params.push(filter.fromMonth);
+    }
+    if (filter.toMonth !== undefined) {
+      where.push("f.period_month <= ?");
+      params.push(filter.toMonth);
+    }
+    if (filter.model !== undefined) {
+      where.push("c.model = ?");
+      params.push(filter.model);
+    }
+    const from =
+      match === undefined
+        ? "statement_chunks c"
+        : "statement_chunks_fts JOIN statement_chunks c ON c.id = statement_chunks_fts.rowid";
+    const order = match === undefined ? "c.id" : "statement_chunks_fts.rank, c.id";
+    const limit = match === undefined ? "" : ` LIMIT ${Math.max(1, Math.floor(match.limit))}`;
+    const rows = await db.select<ChunkRow>(
+      `SELECT c.id, c.file_id, c.page, c.ordinal, c.text, c.model, c.dims, c.embedding,
+              f.account_id, a.name AS account_name, f.period_month, f.archived_path, f.original_name
+       FROM ${from}
+       JOIN statement_files f ON f.id = c.file_id
+       JOIN accounts a ON a.id = f.account_id
+       ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
+       ORDER BY ${order}${limit}`,
+      params,
+    );
+    const chunks: StatementChunkWithFile[] = [];
+    const skipped: SkippedChunk[] = [];
+    for (const r of rows) {
+      try {
+        chunks.push(toChunk(r));
+      } catch (e) {
+        skipped.push({
+          chunkId: r.id,
+          fileId: r.file_id,
+          reason: e instanceof Error ? e.message : String(e),
+        });
+      }
+    }
+    return { chunks, skipped };
+  }
+
   return {
     async add(input) {
       checkMonth(input.periodMonth ?? null);
       checkCents(input.endingBalanceCents ?? null);
-      const existing = await findBySha(input.accountId, input.sha256);
       const all = await readDismissed();
       const undismiss = (all[String(input.accountId)] ?? []).includes(input.sha256);
+      const existing = await findBySha(input.accountId, input.sha256);
       if (existing !== null) {
+        const statements: BatchStatement[] = [];
         if (undismiss) {
-          await db.batch([dismissedStatement(all, input.accountId, input.sha256, false)]);
+          statements.push(dismissedStatement(all, input.accountId, input.sha256, false));
         }
-        return { file: existing, deduplicated: true };
+        // An import registering a file a folder sync already stored as an upload takes it over.
+        const adopt = input.importId != null && existing.importId === null;
+        if (adopt) {
+          statements.push({
+            sql: `UPDATE statement_files SET import_id = ?,
+                  period_month = COALESCE(period_month, ?) WHERE id = ?`,
+            params: [input.importId ?? null, input.periodMonth ?? null, existing.id],
+          });
+        }
+        if (statements.length > 0) await db.batch(statements);
+        return {
+          file: adopt ? ((await getFile(existing.id)) ?? existing) : existing,
+          deduplicated: true,
+        };
       }
-      if (undismiss)
-        await db.batch([dismissedStatement(all, input.accountId, input.sha256, false)]);
-      const res = await db.execute(insertSql, insertParams(input));
-      const file = await getFile(res.lastInsertId);
+      // Undismiss and insert commit together.
+      const statements: BatchStatement[] = [];
+      if (undismiss) statements.push(dismissedStatement(all, input.accountId, input.sha256, false));
+      statements.push({
+        sql: `${insertSql} ON CONFLICT (account_id, sha256) DO NOTHING`,
+        params: insertParams(input),
+      });
+      const results = await db.batch(statements);
+      const inserted = results[results.length - 1];
+      if (inserted.rowsAffected === 0) {
+        // Lost a race to another writer: the row exists now.
+        const winner = await findBySha(input.accountId, input.sha256);
+        if (winner === null) throw new StatementLibraryError("The statement file was not saved.");
+        return { file: winner, deduplicated: true };
+      }
+      const file = await getFile(inserted.lastInsertId);
       if (file === null) throw new StatementLibraryError("The statement file was not saved.");
       return { file, deduplicated: false };
     },
@@ -214,15 +322,28 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
 
     async setMonth(id, month) {
       checkMonth(month);
-      await db.execute("UPDATE statement_files SET period_month = ? WHERE id = ?", [month, id]);
+      const res = await db.execute("UPDATE statement_files SET period_month = ? WHERE id = ?", [
+        month,
+        id,
+      ]);
+      if (res.rowsAffected === 0) throw new StatementFileNotFoundError(id);
+    },
+
+    async setMonthGuessFailed(id, sha256) {
+      const res = await db.execute(
+        "UPDATE statement_files SET month_guess_failed_hash = ? WHERE id = ?",
+        [sha256, id],
+      );
+      if (res.rowsAffected === 0) throw new StatementFileNotFoundError(id);
     },
 
     async setEndingBalance(id, cents) {
       checkCents(cents);
-      await db.execute("UPDATE statement_files SET ending_balance_cents = ? WHERE id = ?", [
-        cents,
-        id,
-      ]);
+      const res = await db.execute(
+        "UPDATE statement_files SET ending_balance_cents = ? WHERE id = ?",
+        [cents, id],
+      );
+      if (res.rowsAffected === 0) throw new StatementFileNotFoundError(id);
     },
 
     async remove(id) {
@@ -237,6 +358,26 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
         );
       }
       await db.batch(statements);
+    },
+
+    async listFolderAliases(accountId) {
+      const rows = await db.select<{ value: string }>(
+        "SELECT value FROM book_settings WHERE key = ?",
+        [ALIASES_KEY],
+      );
+      return parseDismissed(rows[0]?.value)[String(accountId)] ?? [];
+    },
+
+    async addFolderAlias(accountId, folder) {
+      const rows = await db.select<{ value: string }>(
+        "SELECT value FROM book_settings WHERE key = ?",
+        [ALIASES_KEY],
+      );
+      const all = parseDismissed(rows[0]?.value);
+      const key = String(accountId);
+      if ((all[key] ?? []).includes(folder)) return;
+      all[key] = [...(all[key] ?? []), folder];
+      await db.batch([{ sql: UPSERT_SETTING, params: [ALIASES_KEY, JSON.stringify(all)] }]);
     },
 
     async listDismissed(accountId) {
@@ -286,46 +427,10 @@ export function createStatementLibraryRepo(db: Database): StatementLibraryRepo {
     },
 
     async chunks(filter) {
-      const where: string[] = [];
-      const params: (string | number)[] = [];
-      if (filter.accountId !== undefined) {
-        where.push("f.account_id = ?");
-        params.push(filter.accountId);
-      }
-      if (filter.fromMonth !== undefined) {
-        where.push("f.period_month >= ?");
-        params.push(filter.fromMonth);
-      }
-      if (filter.toMonth !== undefined) {
-        where.push("f.period_month <= ?");
-        params.push(filter.toMonth);
-      }
-      const rows = await db.select<ChunkRow>(
-        `SELECT c.id, c.file_id, c.page, c.ordinal, c.text, c.model, c.dims, c.embedding,
-                f.account_id, a.name AS account_name, f.period_month, f.archived_path, f.original_name
-         FROM statement_chunks c
-         JOIN statement_files f ON f.id = c.file_id
-         JOIN accounts a ON a.id = f.account_id
-         ${where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`}
-         ORDER BY c.id`,
-        params,
-      );
-      return rows.map((r): StatementChunkWithFile => ({
-        id: r.id,
-        fileId: r.file_id,
-        page: r.page,
-        ordinal: r.ordinal,
-        text: r.text,
-        model: r.model,
-        dims: r.dims,
-        embedding: decodeEmbedding(r.embedding, r.dims),
-        accountId: r.account_id,
-        accountName: r.account_name,
-        periodMonth: r.period_month,
-        archivedPath: r.archived_path,
-        originalName: r.original_name,
-      }));
+      return (await readChunks(filter)).chunks;
     },
+
+    readChunks,
 
     async needingIndex(model) {
       const rows = await db.select<FileRow>(

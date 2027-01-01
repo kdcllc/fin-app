@@ -93,3 +93,62 @@ describe("archive rename pass and the statement library", () => {
     expect(await libraryPath()).toBe(`${DIR}/old.ofx`);
   });
 });
+
+describe("rename pass: uploads and renamed accounts", () => {
+  it("renames an upload row's file to the account's current name and repaths it", async () => {
+    await t.db.execute("DELETE FROM statement_files");
+    await t.db.execute("DELETE FROM statement_imports");
+    await t.repos.statementLibrary.add({
+      accountId,
+      periodMonth: "2024-03",
+      archivedPath: `${DIR}/Former Name 2024-03.pdf`,
+      sha256: "d".repeat(64),
+      originalName: "Former Name 2024-03.pdf",
+      source: "upload",
+    });
+    const summary = await run(t.repos);
+    expect(summary.renamed).toBe(1);
+    expect(renameMock).toHaveBeenCalledWith([
+      { from: `${DIR}/Former Name 2024-03.pdf`, toName: "Checking Q 2024-03.pdf" },
+    ]);
+    expect(await libraryPath()).toBe(`${DIR}/Checking Q 2024-03.pdf`);
+  });
+
+  it("leaves an upload without a month alone", async () => {
+    await t.db.execute("DELETE FROM statement_files");
+    await t.db.execute("DELETE FROM statement_imports");
+    await t.repos.statementLibrary.add({
+      accountId,
+      archivedPath: `${DIR}/scan.pdf`,
+      sha256: "d".repeat(64),
+      originalName: "scan.pdf",
+      source: "upload",
+    });
+    await run(t.repos);
+    expect(renameMock).not.toHaveBeenCalled();
+    expect(await libraryPath()).toBe(`${DIR}/scan.pdf`);
+  });
+
+  it("records the folder files sit in under an older account name", async () => {
+    await t.db.execute("DELETE FROM statement_files");
+    await t.db.execute("DELETE FROM statement_imports");
+    await t.repos.statementLibrary.add({
+      accountId,
+      periodMonth: "2024-03",
+      archivedPath: "/book/statements/Former Name/2024/Former Name 2024-03.pdf",
+      sha256: "d".repeat(64),
+      originalName: "Former Name 2024-03.pdf",
+      source: "upload",
+    });
+    await t.repos.statementLibrary.add({
+      accountId,
+      periodMonth: "2024-04",
+      archivedPath: `${DIR}/Checking Q 2024-04.pdf`,
+      sha256: "e".repeat(64),
+      originalName: "Checking Q 2024-04.pdf",
+      source: "upload",
+    });
+    await run(t.repos);
+    expect(await t.repos.statementLibrary.listFolderAliases(accountId)).toEqual(["Former Name"]);
+  });
+});

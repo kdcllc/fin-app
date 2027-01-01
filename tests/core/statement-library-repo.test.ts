@@ -1,6 +1,12 @@
 /** statementLibrary repository on an invented book (migration 0050). */
 import { afterEach, describe, expect, it } from "vitest";
-import { StatementLibraryError, type StatementChunkInput } from "../../src/core";
+import {
+  StatementFileNotFoundError,
+  StatementLibraryError,
+  createStatementLibraryRepo,
+  type Database,
+  type StatementChunkInput,
+} from "../../src/core";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
@@ -20,15 +26,50 @@ function ck(page: number, ordinal: number, v: number[]): StatementChunkInput {
 }
 
 describe("schema", () => {
-  it("applies on a fresh book and on a v49 legacy book", async () => {
+  it("applies on a fresh book and on a v49 legacy book, keeping legacy data", async () => {
     for (const opts of [undefined, { upToVersion: 49 }] as const) {
       t = openTestDb(opts);
-      if (opts !== undefined) t.applyRemainingMigrations();
+      let legacyAccount = 0;
+      if (opts !== undefined) {
+        const [root] = await t.db.select<{ id: number }>(
+          "SELECT id FROM accounts WHERE system_role = 'root_asset'",
+        );
+        legacyAccount = (
+          await t.db.execute(
+            "INSERT INTO accounts (name, type, subtype, parent_id) VALUES ('Legacy Alder', 'ASSET', 'bank', ?)",
+            [root.id],
+          )
+        ).lastInsertId;
+        await t.db.execute(
+          `INSERT INTO statement_imports (account_id, format, source_file, content_hash, period_end, archived_path, archived_sha256)
+           VALUES (?, 'ofx', 'old.ofx', 'legacy-hash', '2024-12-31', '/book/statements/Legacy Alder/2024/old.ofx', ?)`,
+          [legacyAccount, sha("9")],
+        );
+        t.applyRemainingMigrations();
+      }
       const names = (
         await t.db.select<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
       ).map((r) => r.name);
       expect(names).toContain("statement_files");
       expect(names).toContain("statement_chunks");
+      if (opts !== undefined) {
+        // The legacy rows survive the upgrade and feed the new table.
+        const accounts = await t.db.select<{ name: string }>(
+          "SELECT name FROM accounts WHERE id = ?",
+          [legacyAccount],
+        );
+        expect(accounts).toEqual([{ name: "Legacy Alder" }]);
+        expect(await t.repos.statementLibrary.backfillFromImports(legacyAccount)).toEqual({
+          added: 1,
+          skipped: 0,
+        });
+        const [row] = await t.repos.statementLibrary.listByAccount(legacyAccount);
+        expect(row).toMatchObject({
+          periodMonth: "2024-12",
+          originalName: "old.ofx",
+          monthGuessFailedHash: null,
+        });
+      }
       t.close();
     }
     t = openTestDb();
@@ -351,5 +392,234 @@ describe("dismissed list and per-account backfill", () => {
       );
       expect((await t.repos.statementLibrary.listDismissed(a)).size).toBe(0);
     }
+  });
+});
+
+describe("missing ids, corrupt embeddings and the month-guess marker", () => {
+  async function oneFile(): Promise<number> {
+    t = openTestDb();
+    const a = await account("Alder");
+    return (
+      await t.repos.statementLibrary.add({
+        accountId: a,
+        archivedPath: "/b/x.pdf",
+        sha256: sha("1"),
+        originalName: "x.pdf",
+        source: "upload",
+      })
+    ).file.id;
+  }
+
+  it("setMonth, setEndingBalance and setMonthGuessFailed throw NotFound for a missing id", async () => {
+    await oneFile();
+    const r = t.repos.statementLibrary;
+    await expect(r.setMonth(999, "2025-01")).rejects.toBeInstanceOf(StatementFileNotFoundError);
+    await expect(r.setEndingBalance(999, 100)).rejects.toBeInstanceOf(StatementFileNotFoundError);
+    await expect(r.setMonthGuessFailed(999, sha("1"))).rejects.toBeInstanceOf(
+      StatementFileNotFoundError,
+    );
+    // It is still a StatementLibraryError for existing callers.
+    await expect(r.setMonth(999, "2025-01")).rejects.toBeInstanceOf(StatementLibraryError);
+  });
+
+  it("stores and clears the failed month-guess hash", async () => {
+    const id = await oneFile();
+    const r = t.repos.statementLibrary;
+    expect((await r.get(id))?.monthGuessFailedHash).toBeNull();
+    await r.setMonthGuessFailed(id, sha("1"));
+    expect((await r.get(id))?.monthGuessFailedHash).toBe(sha("1"));
+    await r.setMonthGuessFailed(id, null);
+    expect((await r.get(id))?.monthGuessFailedHash).toBeNull();
+  });
+
+  it("skips and reports one corrupt embedding instead of failing the read", async () => {
+    const id = await oneFile();
+    const r = t.repos.statementLibrary;
+    await r.replaceChunks(id, "m", [ck(1, 0, [1, 0]), ck(1, 1, [0, 1]), ck(2, 2, [1, 1])]);
+    const [bad] = await t.db.select<{ id: number }>(
+      "SELECT id FROM statement_chunks WHERE ordinal = 1",
+    );
+    await t.db.execute("UPDATE statement_chunks SET embedding = '!!not-base64' WHERE id = ?", [
+      bad.id,
+    ]);
+    const read = await r.readChunks({});
+    expect(read.chunks.map((c) => c.ordinal)).toEqual([0, 2]);
+    expect(read.skipped).toEqual([
+      { chunkId: bad.id, fileId: id, reason: expect.stringContaining("base64") },
+    ]);
+    expect((await r.chunks({})).map((c) => c.ordinal)).toEqual([0, 2]);
+  });
+
+  it("reads only chunks matching the query words through the FTS index, best first", async () => {
+    const id = await oneFile();
+    const r = t.repos.statementLibrary;
+    await r.replaceChunks(id, "m", [
+      { page: 1, ordinal: 0, text: "monthly rent payment", embedding: new Float32Array([1, 0]) },
+      { page: 1, ordinal: 1, text: "grocery store", embedding: new Float32Array([0, 1]) },
+      { page: 2, ordinal: 2, text: "rent due rent late", embedding: new Float32Array([1, 1]) },
+    ]);
+    const hit = await r.readChunks({}, { query: '"rent"', limit: 10 });
+    expect(hit.chunks.map((c) => c.ordinal).sort()).toEqual([0, 2]);
+    expect((await r.readChunks({}, { query: '"rent"', limit: 1 })).chunks).toHaveLength(1);
+    expect((await r.readChunks({ model: "other" }, { query: '"rent"', limit: 5 })).chunks).toEqual(
+      [],
+    );
+    // A removed file leaves nothing behind in the index.
+    await r.remove(id);
+    expect((await r.readChunks({}, { query: '"rent"', limit: 10 })).chunks).toEqual([]);
+  });
+});
+
+describe("add(): adoption, atomic undismiss and the conflict path", () => {
+  it("an import registering a file an upload row already holds takes it over (no upload row without importId)", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    const r = t.repos.statementLibrary;
+    const base = {
+      accountId: a,
+      archivedPath: "/book/statements/Alder/2025/jan.ofx",
+      sha256: sha("1"),
+      originalName: "jan.ofx",
+    };
+    const up = await r.add({ ...base, source: "upload" });
+    const imp = (
+      await t.repos.statements.commitImport({
+        account_id: a,
+        format: "ofx",
+        source_file: "jan.ofx",
+        content_hash: "h-adopt",
+        period_start: null,
+        period_end: "2025-01-31",
+        ledger_balance: null,
+        statement_key: null,
+        csv_profile: null,
+        payees_to_create: [],
+        created: [],
+        linked: [],
+        ignored: [],
+        skipped_count: 0,
+        unparsed_count: 0,
+      })
+    ).import_id;
+    const res = await r.add({ ...base, source: "import", importId: imp, periodMonth: "2025-01" });
+    expect(res.deduplicated).toBe(true);
+    expect(res.file).toMatchObject({
+      id: up.file.id,
+      source: "upload",
+      importId: imp,
+      periodMonth: "2025-01",
+    });
+    expect(await r.listAll()).toHaveLength(1);
+  });
+
+  it("undismiss and insert are one write: a failed insert leaves the file dismissed", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    const real = t.repos.statementLibrary;
+    await real.dismiss(a, sha("1"));
+    const failing: Database = {
+      ...t.db,
+      execute: () => Promise.reject(new Error("disk full")),
+      batch: (statements) =>
+        statements.some((s) => s.sql.includes("INSERT INTO statement_files"))
+          ? Promise.reject(new Error("disk full"))
+          : t.db.batch(statements),
+    };
+    await expect(
+      createStatementLibraryRepo(failing).add({
+        accountId: a,
+        archivedPath: "/b/x.pdf",
+        sha256: sha("1"),
+        originalName: "x.pdf",
+        source: "upload",
+      }),
+    ).rejects.toThrow("disk full");
+    expect([...(await real.listDismissed(a))]).toEqual([sha("1")]);
+    expect(await real.listAll()).toEqual([]);
+    // And the happy path clears the dismissal together with the insert.
+    await real.add({
+      accountId: a,
+      archivedPath: "/b/x.pdf",
+      sha256: sha("1"),
+      originalName: "x.pdf",
+      source: "upload",
+    });
+    expect((await real.listDismissed(a)).size).toBe(0);
+    expect(await real.listAll()).toHaveLength(1);
+  });
+
+  it("a row that appears after the check is returned as a duplicate, not an error (ON CONFLICT DO NOTHING)", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    const real = t.repos.statementLibrary;
+    const input = {
+      accountId: a,
+      archivedPath: "/b/x.pdf",
+      sha256: sha("1"),
+      originalName: "x.pdf",
+      source: "upload" as const,
+    };
+    let hideOnce = true;
+    const racy: Database = {
+      ...t.db,
+      select: async (sql, params) => {
+        if (hideOnce && sql.includes("FROM statement_files WHERE account_id = ? AND sha256 = ?")) {
+          hideOnce = false;
+          return [];
+        }
+        return t.db.select(sql, params);
+      },
+    };
+    const first = await real.add(input);
+    const second = await createStatementLibraryRepo(racy).add(input);
+    expect(second).toMatchObject({ deduplicated: true });
+    expect(second.file.id).toBe(first.file.id);
+    expect(await real.listAll()).toHaveLength(1);
+  });
+
+  it("backfill counts a conflicting insert as skipped, not added", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    const real = t.repos.statementLibrary;
+    await real.add({
+      accountId: a,
+      archivedPath: "/b/x.ofx",
+      sha256: sha("1"),
+      originalName: "x.ofx",
+      source: "upload",
+    });
+    await t.db.execute(
+      `INSERT INTO statement_imports (account_id, format, source_file, content_hash, archived_path, archived_sha256)
+       VALUES (?, 'ofx', 'x.ofx', 'h', '/b/x.ofx', ?)`,
+      [a, sha("1")],
+    );
+    const racy: Database = {
+      ...t.db,
+      select: async (sql, params) =>
+        sql.startsWith("SELECT account_id, sha256 FROM statement_files")
+          ? []
+          : t.db.select(sql, params),
+    };
+    expect(await createStatementLibraryRepo(racy).backfillFromImports()).toEqual({
+      added: 0,
+      skipped: 1,
+    });
+    expect(await real.listAll()).toHaveLength(1);
+  });
+});
+
+describe("folder aliases", () => {
+  it("remembers old folder names per account, once each", async () => {
+    t = openTestDb();
+    const a = await account("Alder");
+    const b = await account("Birch");
+    const r = t.repos.statementLibrary;
+    expect(await r.listFolderAliases(a)).toEqual([]);
+    await r.addFolderAlias(a, "Old Alder");
+    await r.addFolderAlias(a, "Old Alder");
+    await r.addFolderAlias(a, "Older Alder");
+    await r.addFolderAlias(b, "Old Birch");
+    expect(await r.listFolderAliases(a)).toEqual(["Old Alder", "Older Alder"]);
+    expect(await r.listFolderAliases(b)).toEqual(["Old Birch"]);
   });
 });

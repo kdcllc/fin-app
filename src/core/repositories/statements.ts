@@ -520,7 +520,7 @@ export function createStatementsRepo(db: Database): StatementsRepo {
       // A statement-library row (an upload, or another import's) also keeps the file.
       const library = await db.select<{ n: number }>(
         `SELECT COUNT(*) AS n FROM statement_files
-         WHERE NOT (source = 'import' AND import_id = ?)
+         WHERE NOT (source = 'import' AND import_id IS ?)
            AND ((? IS NOT NULL AND archived_path = ?) OR (? IS NOT NULL AND sha256 = ?))`,
         [importId, archivedPath, archivedPath, archivedSha256, archivedSha256],
       );
@@ -581,6 +581,12 @@ export function createStatementsRepo(db: Database): StatementsRepo {
         { sql: "DELETE FROM statement_import_lines WHERE import_id = ?", params: [importId] },
         {
           sql: "UPDATE statement_imports SET undone_at = datetime('now') WHERE id = ?",
+          params: [importId],
+        },
+        // The import's own library row goes with the undo (its chunks cascade), matching
+        // backfill, which never re-adds the archive of an undone import.
+        {
+          sql: "DELETE FROM statement_files WHERE source = 'import' AND import_id = ?",
           params: [importId],
         },
       ];

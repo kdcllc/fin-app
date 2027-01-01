@@ -16,6 +16,15 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Removes the temp directory on drop, so it goes away even when an assert panics.
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn gnucash_push_e2e_writes_the_ts_payload_and_reads_it_back() {
     let payload: PushPayload =
@@ -27,6 +36,7 @@ fn gnucash_push_e2e_writes_the_ts_payload_and_reads_it_back() {
         uuid::Uuid::new_v4().simple()
     ));
     fs::create_dir_all(&dir).unwrap();
+    let _guard = TempDirGuard(dir.clone());
     let book = dir.join("e2e.gnucash");
     Connection::open(&book)
         .unwrap()
@@ -79,6 +89,4 @@ fn gnucash_push_e2e_writes_the_ts_payload_and_reads_it_back() {
         (mm.value_cents, mm.quantity_num, mm.quantity_denom),
         (250_000, 2_500_000, 1000)
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }

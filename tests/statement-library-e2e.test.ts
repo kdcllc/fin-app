@@ -162,6 +162,46 @@ describe("store -> index -> search_statements -> citation", () => {
     expect(febOnly.every((h) => h.month === "2025-02")).toBe(true);
   });
 
+  it("the account filter leaves out a second account's matching statement", async () => {
+    await storeBoth();
+    const root = await t.repos.ledger.getSystemAccount("root_asset");
+    const other = (
+      await t.repos.ledger.insertAccount({
+        name: "Second Savings",
+        type: "ASSET",
+        subtype: "savings",
+        parent_id: root.id,
+      })
+    ).id;
+    // The same rent page, stored under another account.
+    BY_PATH["/book/statements/other-jan.pdf"] = JAN;
+    archiveMock.mockResolvedValueOnce({
+      archivedPath: "/book/statements/other-jan.pdf",
+      sha256: "c".repeat(64),
+      deduplicated: false,
+    });
+    const otherFile = (
+      await storeStatementFile({
+        repos: t.repos,
+        sourcePath: "/in/other-jan.pdf",
+        accountId: other,
+        accountLabel: "Second Savings",
+        month: "2025-01",
+        endingBalanceCents: null,
+      })
+    ).file.id;
+    await indexPendingStatements({ repos: t.repos, model: "embed-a", baseUrl: BASE });
+
+    const everyone = await search({ query: "rent payment" });
+    expect(everyone.some((h) => h.citation.startsWith(`[statement:${otherFile}#`))).toBe(true);
+    const mine = await search({ query: "rent payment", account: "Example Checking" });
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.some((h) => h.citation.startsWith(`[statement:${otherFile}#`))).toBe(false);
+    const theirs = await search({ query: "rent payment", account: "Second Savings" });
+    expect(theirs.every((h) => h.citation.startsWith(`[statement:${otherFile}#`))).toBe(true);
+    delete BY_PATH["/book/statements/other-jan.pdf"];
+  });
+
   it("ranks the best semantic match first for a different query", async () => {
     const { feb } = await storeBoth();
     await indexPendingStatements({ repos: t.repos, model: "embed-a", baseUrl: BASE });

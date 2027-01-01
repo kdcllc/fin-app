@@ -35,10 +35,15 @@ function input(hash: string): StatementCommitInput {
 }
 
 /** A committed, archived, undone import with its own library row (as the import path will make). */
-async function undoneImport(hash: string, path = PATH, sha = SHA): Promise<number> {
+async function undoneImport(
+  hash: string,
+  path = PATH,
+  sha = SHA,
+  withChunks = false,
+): Promise<number> {
   const id = (await t.repos.statements.commitImport(input(hash))).import_id;
   await t.repos.statements.setArchive(id, { archived_path: path, archived_sha256: sha });
-  await t.repos.statementLibrary.add({
+  const { file } = await t.repos.statementLibrary.add({
     accountId,
     archivedPath: path,
     sha256: sha,
@@ -47,6 +52,11 @@ async function undoneImport(hash: string, path = PATH, sha = SHA): Promise<numbe
     importId: id,
     periodMonth: "2025-01",
   });
+  if (withChunks) {
+    await t.repos.statementLibrary.replaceChunks(file.id, "m", [
+      { page: 1, ordinal: 0, text: "x", embedding: new Float32Array([1]) },
+    ]);
+  }
   await undoStatementImport(t.repos, id);
   return id;
 }
@@ -70,16 +80,62 @@ beforeEach(async () => {
 afterEach(() => t.close());
 
 describe("deleting an undone import with library rows", () => {
-  it("removes the import's own library row and chunks and does not keep the file", async () => {
+  it("undoing removes the import's own library row and chunks (as backfill expects)", async () => {
+    await undoneImport("h1", PATH, SHA, true);
+    expect(await libraryRows()).toEqual([]);
+    expect(await t.db.select("SELECT * FROM statement_chunks")).toEqual([]);
+    // backfill never re-adds the archive of an undone import
+    expect(await t.repos.statementLibrary.backfillFromImports()).toEqual({ added: 0, skipped: 0 });
+  });
+
+  it("deleting an undone import leaves no library row and does not keep the file", async () => {
     const id = await undoneImport("h1");
-    const fileId = (await t.repos.statementLibrary.listAll())[0].id;
-    await t.repos.statementLibrary.replaceChunks(fileId, "m", [
-      { page: 1, ordinal: 0, text: "x", embedding: new Float32Array([1]) },
-    ]);
     expect((await prepareUndoneImportDelete(t.repos, id)).sharedWithOthers).toBe(false);
     await deleteUndoneStatementImport(t.repos, id);
     expect(await libraryRows()).toEqual([]);
-    expect(await t.db.select("SELECT * FROM statement_chunks")).toEqual([]);
+  });
+
+  it("a library row without an import id still counts as sharing the file (IS comparison)", async () => {
+    const id = await undoneImport("h1");
+    await t.repos.statementLibrary.add({
+      accountId,
+      archivedPath: PATH,
+      sha256: "d".repeat(64),
+      originalName: "orphan.ofx",
+      source: "import",
+      importId: null,
+    });
+    expect((await prepareUndoneImportDelete(t.repos, id)).sharedWithOthers).toBe(true);
+  });
+
+  it("an upload adopted by an import survives the undo with its month and balance", async () => {
+    const { file } = await t.repos.statementLibrary.add({
+      accountId,
+      archivedPath: PATH,
+      sha256: SHA,
+      originalName: "fir-jan.ofx",
+      source: "upload",
+      periodMonth: "2025-02",
+      endingBalanceCents: 12345,
+    });
+    const id = (await t.repos.statements.commitImport(input("h9"))).import_id;
+    await t.repos.statements.setArchive(id, { archived_path: PATH, archived_sha256: SHA });
+    await t.repos.statementLibrary.add({
+      accountId,
+      archivedPath: PATH,
+      sha256: SHA,
+      originalName: "fir-jan.ofx",
+      source: "import",
+      importId: id,
+      periodMonth: "2025-01",
+    });
+    await undoStatementImport(t.repos, id);
+    expect(await t.repos.statementLibrary.get(file.id)).toMatchObject({
+      source: "upload",
+      periodMonth: "2025-02",
+      endingBalanceCents: 12345,
+    });
+    expect((await prepareUndoneImportDelete(t.repos, id)).sharedWithOthers).toBe(true);
   });
 
   it("keeps the file when an upload library row has the same path or sha", async () => {
