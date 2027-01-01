@@ -44,7 +44,7 @@ function collapse(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
-/** `normalizeText` with an apostrophe inside a word joining it: "Wendy's" is the word "wendys". */
+/** `normalizeText` with an apostrophe inside a word joining it: "Maple's" is the word "maples". */
 const normalizeName = payeeNameKey;
 
 /** Drop leading processor markers from normalized text, repeatedly. */

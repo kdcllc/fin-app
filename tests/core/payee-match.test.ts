@@ -75,7 +75,7 @@ describe("matchPayee", () => {
 
   it("keeps a vendor name that contains 'with' when no card word follows", () => {
     const list = [{ id: 7, name: "Dine With Juno" }];
-    expect(matchPayee("DINE WITH JUNO 0412", list, noAliases).payee_id).toBe(7);
+    expect(matchPayee("DINE WITH JUNO 0000", list, noAliases).payee_id).toBe(7);
   });
 
   it("prefers a remembered alias over an exact name", () => {
@@ -110,7 +110,7 @@ describe("matchPayee", () => {
   });
 
   it("matches a strong payee after a processor marker and takes the longest name", () => {
-    const m = matchPayee("SQ *ACME HARDWARE 0412 PORTVILLE", payees, noAliases);
+    const m = matchPayee("SQ *ACME HARDWARE 0000 PORTVILLE", payees, noAliases);
     expect([m.kind, m.payee_id]).toEqual(["strong", 1]);
     const longer = matchPayee("POS PURCHASE BOLT FUEL DEPOT 12", payees, noAliases);
     expect([longer.kind, longer.payee_id]).toEqual(["strong", 5]);
@@ -151,7 +151,7 @@ describe("matchPayee", () => {
       { id: 3, name: "Check21" },
       { id: 4, name: "Check 123" },
     ];
-    expect(matchPayee("ROUTE66 0412", list, noAliases).payee_id).toBe(1);
+    expect(matchPayee("ROUTE66 0000", list, noAliases).payee_id).toBe(1);
     expect(matchPayee("BAR 1UP OAKTON", list, noAliases).payee_id).toBe(2);
     expect(matchPayee("CHECK21 DEPOSIT 5", list, noAliases).kind).toBe("none");
     expect(matchPayee("CHECK 123 CASHED", list, noAliases).kind).toBe("none");
@@ -179,7 +179,7 @@ describe("matchPayee", () => {
       expect(m.kind, text).toBe("none");
       expect(m.candidates.length, text).toBeGreaterThan(0);
     }
-    expect(matchPayee("SHELL 0412", list, noAliases)).toMatchObject({
+    expect(matchPayee("SHELL 0000", list, noAliases)).toMatchObject({
       kind: "strong",
       payee_id: 3,
     });
@@ -192,11 +192,11 @@ describe("matchPayee", () => {
 
   it("joins a word at its apostrophe in payee names and statement text", () => {
     const list = [
-      { id: 1, name: "Wendy's" },
+      { id: 1, name: "Maple's" },
       { id: 2, name: "Moe\u2019s Kite Barn" },
     ];
-    expect(matchPayee("WENDY'S FLOWER BARN", list, noAliases).kind).toBe("none");
-    for (const text of ["WENDYS 0412", "WENDY'S 0412", "WENDY\u2019S 0412"]) {
+    expect(matchPayee("MAPLE'S FLOWER BARN", list, noAliases).kind).toBe("none");
+    for (const text of ["MAPLES 0000", "MAPLE'S 0000", "MAPLE\u2019S 0000"]) {
       expect(matchPayee(text, list, noAliases), text).toMatchObject({
         kind: "strong",
         payee_id: 1,
@@ -204,8 +204,8 @@ describe("matchPayee", () => {
     }
     expect(matchPayee("MOES KITE BARN OAKTON", list, noAliases).payee_id).toBe(2);
     // A quote mark that is not inside a word still separates words; the shared helper is unchanged.
-    expect(matchPayee("'WENDYS' 0412", list, noAliases).payee_id).toBe(1);
-    expect(normalizeText("Wendy's")).toBe("wendy s");
+    expect(matchPayee("'MAPLES' 0000", list, noAliases).payee_id).toBe(1);
+    expect(normalizeText("Maple's")).toBe("maple s");
   });
 
   it("keeps tied payees among the candidates even beyond the cap", () => {
@@ -308,7 +308,7 @@ describe("payee matching on a database", () => {
       name: "Acme Foods",
       default_category_id: groceries.id,
     });
-    const first = await plan([ln("a", "ACME STORE 0412")]);
+    const first = await plan([ln("a", "ACME STORE 0000")]);
     expect(first.lines[0].payee_match.kind).toBe("none");
     await commitStatementImport(t.repos, first, {
       lines: {

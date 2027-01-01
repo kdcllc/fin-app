@@ -1,7 +1,7 @@
 /** The name key both importers use to remember "this statement name means that payee". */
 import { normalizeText } from "./text-match";
 
-/** An apostrophe inside a word joins it: "Wendy's" is the word "wendys", not "wendy" and "s". */
+/** An apostrophe inside a word joins it: "Maple's" is the word "maples", not "maple" and "s". */
 export function joinApostrophes(value: string): string {
   return value.replace(/([\p{L}\p{N}])['\u2018\u2019\u02BC](?=[\p{L}\p{N}])/gu, "$1");
 }
@@ -34,7 +34,7 @@ export function statementNameKey(raw: string | null): string | null {
 }
 
 /**
- * The key the rule gave before apostrophes were joined ("Wendy's" was "wendy s"). Alias rows
+ * The key the rule gave before apostrophes were joined ("Maple's" was "maple s"). Alias rows
  * stored under it still match: lookups try `statementNameKey` first, then this. No migration.
  */
 export function legacyStatementNameKey(raw: string | null): string | null {

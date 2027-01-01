@@ -18,9 +18,9 @@ const none = { transactions: 0, bills: 0, recurringBills: 0, insurancePolicies: 
 
 describe("payeeNameKey", () => {
   it("is the one key: apostrophes join, punctuation and case are ignored", () => {
-    expect(payeeNameKey("Wendy's")).toBe(payeeNameKey("WENDYS"));
+    expect(payeeNameKey("Maple's")).toBe(payeeNameKey("MAPLES"));
     expect(payeeNameKey("  Acme,  Store ")).toBe("acme store");
-    expect(statementNameKey("Wendy's")).toBe(payeeNameKey("WENDYS"));
+    expect(statementNameKey("Maple's")).toBe(payeeNameKey("MAPLES"));
   });
 });
 

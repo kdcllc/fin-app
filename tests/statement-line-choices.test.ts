@@ -240,7 +240,7 @@ describe("similar lines", () => {
 
 describe("payeeNameKey (IMP-B53)", () => {
   it("is the one shared key: an apostrophe inside a word joins it, punctuation is a space", () => {
-    expect(payeeNameKey("Wendy's")).toBe(payeeNameKey("WENDYS"));
+    expect(payeeNameKey("Maple's")).toBe(payeeNameKey("MAPLES"));
     expect(payeeNameKey("  Fern   Cafe #4 ")).toBe(payeeNameKey("fern cafe 4"));
     expect(payeeNameKey("Moss-Market")).toBe(payeeNameKey("moss market"));
   });
