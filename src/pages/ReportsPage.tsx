@@ -261,6 +261,14 @@ export function ReportsPage({
         return;
       }
 
+      if (windowPreset === "custom" && baseWindow.from > baseWindow.to) {
+        // Never query an inverted range, whatever state the closure that started this run saw.
+        setRows([]);
+        setEmptyBook(false);
+        setError(null);
+        return;
+      }
+
       setEmptyBook(false);
       const queryWindow = resolveQueryWindow(reportTypeId, windowPreset, calendarYear, baseWindow);
       const filter = buildReportFilter(queryWindow, accountIdText, categorySelection, viewScope);

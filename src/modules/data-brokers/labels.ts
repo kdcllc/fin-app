@@ -291,14 +291,22 @@ const REFRESH_PLAN_TEXT: Readonly<Record<string, string>> = {
     "The broker list has far fewer registered brokers than the catalog, so nothing was changed.",
 };
 
-/** Plain text for a failed catalog check (never the underlying error's own message). */
-export function refreshErrorText(e: unknown, fetched: boolean): string {
+/**
+ * Plain text for a failed catalog check (never the underlying error's own message): a failed
+ * fetch, a list the planner refused, a planner failure after a good fetch, or (neither) the
+ * saved list that could not be read.
+ */
+export function refreshErrorText(e: unknown, fetchFailed: boolean, fetched = false): string {
   if (e instanceof CatalogRefreshError) {
     return (
       REFRESH_PLAN_TEXT[e.code] ?? "The broker list could not be used, so nothing was changed."
     );
   }
-  if (!fetched) return CATALOG_LOAD_ERROR_TEXT;
+  if (!fetchFailed) {
+    // The fetch worked: the planner failed, which has nothing to do with the saved list.
+    if (fetched) return "The broker list could not be used, so nothing was changed.";
+    return CATALOG_LOAD_ERROR_TEXT;
+  }
   const code = typeof e === "object" && e !== null ? (e as { code?: unknown }).code : undefined;
   return (
     (typeof code === "string" ? REFRESH_FETCH_TEXT[code] : undefined) ??

@@ -295,6 +295,61 @@ describe("BillsGridPage", () => {
     });
   });
 
+  it("links a further payment to the recurring bill it matches, not the payee's first bill (D2)", async () => {
+    if (!fixtureDb) throw new Error("fixture db not available");
+    const checking = await fixtureDb.repos.accounts.insert({ name: "Checking", kind: "checking" });
+    const utilities = await fixtureDb.repos.categories.insert({ name: "Utilities" });
+    const payee = await fixtureDb.repos.payees.insert({
+      name: "Sample Two Bills Co",
+      default_account_id: checking.id,
+      default_category_id: utilities.id,
+    });
+    const big = await fixtureDb.repos.recurringBills.insert({
+      payee_id: payee.id,
+      frequency: "monthly",
+      due_day: 5,
+      expected_amount_cents: 10000,
+    });
+    const small = await fixtureDb.repos.recurringBills.insert({
+      payee_id: payee.id,
+      frequency: "monthly",
+      due_day: 20,
+      expected_amount_cents: 2500,
+    });
+    for (const [date, cents] of [
+      ["2026-01-05", 10000],
+      ["2026-01-20", 2500],
+    ] as const) {
+      await fixtureDb.repos.payments.insert({
+        payee_id: payee.id,
+        account_id: checking.id,
+        category_id: utilities.id,
+        date,
+        amount_cents: cents,
+        source: "manual",
+      });
+    }
+
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={fixtureDb.repos} initialYear={2026} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Open Sample Two Bills Co January 2026" }),
+    );
+    await screen.findByRole("heading", { level: 2, name: "Sample Two Bills Co - January 2026" });
+    await user.clear(screen.getByLabelText("Date"));
+    await user.type(screen.getByLabelText("Date"), "2026-01-21");
+    await user.type(screen.getByLabelText("Amount"), "25.00");
+    await user.click(screen.getByRole("button", { name: "Add payment" }));
+    await screen.findByText("Payment saved.");
+
+    await waitFor(async () => {
+      const links = await fixtureDb!.repos.recurringBills.listPaymentLinks({ period: "2026-01" });
+      expect(links).toHaveLength(1);
+      expect(links[0].recurring_bill_id).toBe(small.id);
+      expect(links[0].recurring_bill_id).not.toBe(big.id);
+    });
+  });
+
   it("renders 2026 fixture data after switching years from a different initial year", async () => {
     if (!fixtureDb) throw new Error("fixture db not available");
     const fixture = loadFixture("goal-03-grid-2026.json");
@@ -397,9 +452,13 @@ describe("BillsGridPage", () => {
     await user.click(screen.getByRole("button", { name: "Add payment" }));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain(
-        "Set a default account for this payee before adding from a grid cell.",
+        "Set a default account for this payee before adding from a grid cell",
       );
     });
+    // The error sits beside the form, says where to set it, and offers no page-level Retry.
+    const form = screen.getByRole("heading", { name: "Add payment" }).closest("form")!;
+    expect(within(form).getByRole("alert").textContent).toContain("Entities");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(
       await fixtureDb.repos.payments.list({ from: "2026-01-01", to: "2026-12-31" }),
     ).toHaveLength(0);

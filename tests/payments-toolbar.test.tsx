@@ -179,6 +179,34 @@ describe("Payments invalid range", () => {
     expect(screen.queryByText(/No payments in/)).toBeNull();
   });
 
+  it("does not offer Retry beside the invalid-range message after an earlier load failure (UXP-B41)", async () => {
+    await seed();
+    const user = userEvent.setup();
+    let failing = false;
+    const flaky = {
+      ...t.repos,
+      payments: {
+        ...t.repos.payments,
+        list: (filter: { from: string; to: string }) =>
+          failing
+            ? Promise.reject(new Error("payments unavailable"))
+            : t.repos.payments.list(filter),
+      },
+    } as Repositories;
+    render(<PaymentsPage repos={flaky} />);
+    await table().findByText("electric");
+
+    await user.click(screen.getByRole("button", { name: "Custom range" }));
+    const from = screen.getByLabelText("From");
+    failing = true;
+    await user.clear(from);
+    await user.type(from, "2026-11-01"); // valid again: this load fails
+    await screen.findByRole("button", { name: "Retry" });
+    await user.clear(from); // invalid now
+    await screen.findByText("Enter both dates.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("gives the toolbar text inputs a name, autocomplete off and an ellipsis placeholder", async () => {
     await seed();
     render(<PaymentsPage repos={repos} />);
@@ -342,8 +370,17 @@ describe("Reconciled payments", () => {
     const row = (await table().findByText("electric")).closest("tr") as HTMLElement;
     expect(within(row).getByText("Reconciled")).toBeTruthy();
     const del = within(row).getByRole("button", { name: "Delete" }) as HTMLButtonElement;
-    expect(del.disabled).toBe(true);
-    expect(del.getAttribute("aria-describedby")).toBeTruthy();
+    // Focusable (aria-disabled, not natively disabled), with its reason read alongside.
+    expect(del.disabled).toBe(false);
+    expect(del.getAttribute("aria-disabled")).toBe("true");
+    const reasonId = del.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(reasonId)?.textContent).toContain(
+      "Reconciled payments cannot be deleted",
+    );
+    del.focus();
+    expect(document.activeElement).toBe(del);
+    await user.click(del);
+    expect(screen.queryByRole("dialog", { name: /Delete/ })).toBeNull();
 
     await user.click(within(row).getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit transaction" });

@@ -1,6 +1,7 @@
 /** Pure helpers for the Accounts page (no React, no data access). */
 import {
   ACCOUNT_VIEW_PRESETS,
+  ALLOWED_SUBTYPES,
   DEFAULT_ACCOUNT_VIEW_SORT,
   DatabaseLockedError,
   EntityInUseError,
@@ -62,10 +63,28 @@ export function describeSubtype(subtype: AccountSubtype | null): string {
   return subtype === null ? "" : SUBTYPE_LABELS[subtype];
 }
 
-export const SUBTYPES_BY_TYPE: Partial<Record<AccountType, readonly AccountSubtype[]>> = {
-  ASSET: ["bank", "cash", "savings"],
-  LIABILITY: ["credit_card", "loan"],
-};
+/** Which subtypes fit which kind of account: the one list in core (`ALLOWED_SUBTYPES`). */
+export const SUBTYPES_BY_TYPE: Partial<Record<AccountType, readonly AccountSubtype[]>> =
+  ALLOWED_SUBTYPES;
+
+/**
+ * Picker rows whose path is unique: same-named siblings (an open account and its closed twin)
+ * get "(closed)" and their account id, so each option and chip names one account.
+ */
+export function withUniquePaths<
+  R extends { account: { id: number; archived: boolean }; path: string },
+>(rows: readonly R[]): R[] {
+  const count = new Map<string, number>();
+  for (const row of rows) count.set(row.path, (count.get(row.path) ?? 0) + 1);
+  return rows.map((row) =>
+    (count.get(row.path) ?? 0) > 1
+      ? {
+          ...row,
+          path: `${row.path}${row.account.archived ? " (closed)" : ""} #${row.account.id}`,
+        }
+      : row,
+  );
+}
 
 /** One line on what an account of each type holds; shown under the Parent picker. */
 export const TYPE_HINTS: Record<AccountType, string> = {

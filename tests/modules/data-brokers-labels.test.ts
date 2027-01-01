@@ -3,7 +3,11 @@ import { ValidationError } from "../../src/core";
 import { outlookErrorText } from "../../src/components";
 import { OutlookError } from "../../src/outlook";
 import { DATA_BROKERS_TOPICS } from "../../src/help/topics/data-brokers";
-import { errorText } from "../../src/modules/data-brokers/labels";
+import {
+  CATALOG_LOAD_ERROR_TEXT,
+  errorText,
+  refreshErrorText,
+} from "../../src/modules/data-brokers/labels";
 
 describe("data brokers errorText with the letters core's sentences", () => {
   it("shows the no-consent sentence", () => {
@@ -67,5 +71,22 @@ describe("help topic wording (DBR-16, DBS-20, DBS-22)", () => {
       "data-brokers-replies",
       "data-brokers-sightings",
     ]);
+  });
+});
+
+describe("refreshErrorText (CR-12)", () => {
+  it("names the saved list only when neither the fetch nor the planner ran", () => {
+    expect(refreshErrorText(new Error("boom"), false, false)).toBe(CATALOG_LOAD_ERROR_TEXT);
+  });
+
+  it("does not blame the saved list for a planner failure after a good fetch", () => {
+    const text = refreshErrorText(new TypeError("x is not iterable"), false, true);
+    expect(text).not.toBe(CATALOG_LOAD_ERROR_TEXT);
+    expect(text).toMatch(/could not be used, so nothing was changed/);
+    expect(text).not.toMatch(/iterable/);
+  });
+
+  it("keeps the fetch wording for a failed fetch", () => {
+    expect(refreshErrorText({ code: "offline" }, true)).toMatch(/Could not reach the broker list/);
   });
 });

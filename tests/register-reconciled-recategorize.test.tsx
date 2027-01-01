@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { postTransaction, type LedgerAccount, type Transaction } from "../src/core";
@@ -160,7 +160,14 @@ describe("Register: recategorize a reconciled entry in place", () => {
     expect((screen.getByLabelText("Edit date") as HTMLInputElement).disabled).toBe(true);
     // This register's split is not reconciled: no Un-reconcile button, guidance instead.
     expect(screen.queryByRole("button", { name: /Un-reconcile/ })).toBeNull();
-    expect(screen.getByText(/Reconciled in another account — un-reconcile it there/)).toBeTruthy();
+    const note = screen.getByText(/Reconciled in another account — un-reconcile it there/);
+    expect(note.id).not.toBe("");
+    // UXP-B38: the guidance is read with every locked field.
+    for (const label of ["Edit date", "Edit deposit", "Edit withdrawal", "Edit transfer"]) {
+      expect(screen.getByLabelText(label).getAttribute("aria-describedby") ?? "").toContain(
+        note.id,
+      );
+    }
   });
 
   it("says the row changed and keeps the edit open when it became reconciled elsewhere", async () => {
@@ -178,6 +185,25 @@ describe("Register: recategorize a reconciled entry in place", () => {
     expect(screen.getByLabelText("Edit memo")).toBeTruthy();
     const stored = (await t.repos.ledger.getTransaction(tx.id))!;
     expect(stored.splits.find((s) => s.account_id === checking.id)?.amount_cents).toBe(-700);
+  });
+
+  it("changing the dates never leaves an unlocked edit of a reconciled entry (UXP-B32)", async () => {
+    const user = userEvent.setup();
+    await openEdit(user);
+    expect((screen.getByLabelText("Edit date") as HTMLInputElement).disabled).toBe(true);
+    const from = screen.getByLabelText("From date");
+    fireEvent.change(from, { target: { value: "2020-01-01" } });
+    fireEvent.blur(from);
+    // The edit closes with the new dates (it is not carried over in another state)...
+    await waitFor(() => expect(screen.queryByLabelText("Edit date")).toBeNull());
+    // ...and opening it again shows the same locked fields.
+    await user.click(await screen.findByText("2020-04-01"));
+    await user.click(toolbarButton("Edit"));
+    expect((await screen.findByLabelText("Edit date")) as HTMLInputElement).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect((screen.getByLabelText("Edit withdrawal") as HTMLInputElement).disabled).toBe(true);
   });
 
   describe("Un-reconcile from the inline action", () => {
@@ -216,6 +242,79 @@ describe("Register: recategorize a reconciled entry in place", () => {
       expect((screen.getByLabelText("Edit transfer") as HTMLInputElement).value).toContain(
         "Fuel R",
       );
+    });
+
+    it("Escape on the Un-reconcile button cancels the edit like anywhere else in the row (UXP-B36)", async () => {
+      const user = userEvent.setup();
+      await openEdit(user);
+      unreconcileButton().focus();
+      expect(document.activeElement).toBe(unreconcileButton());
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByLabelText("Edit memo")).toBeNull());
+    });
+
+    it("a failed re-read after un-reconcile still refreshes the rows (UXP-B43)", async () => {
+      const user = userEvent.setup();
+      await openEdit(user);
+      await user.click(unreconcileButton());
+      const dialog = await screen.findByRole("dialog");
+      const real = t.repos.ledger.getTransaction.bind(t.repos.ledger);
+      // Reads work until the un-reconcile is stored; the first read after it fails, once.
+      let failed = false;
+      vi.spyOn(t.repos.ledger, "getTransaction").mockImplementation(async (id) => {
+        const stored = await real(id);
+        const unreconciled = stored?.splits.some(
+          (sp) => sp.account_id === checking.id && sp.reconcile_state === "c",
+        );
+        if (unreconciled && !failed) {
+          failed = true;
+          throw new Error("read failed");
+        }
+        return stored;
+      });
+      await user.click(within(dialog).getByRole("button", { name: "Confirm un-reconcile" }));
+      await screen.findByText(/read failed/);
+      vi.restoreAllMocks();
+      expect(
+        (await real(tx.id))!.splits.find((s) => s.account_id === checking.id)?.reconcile_state,
+      ).toBe("c");
+      // Closing the edit shows the row with the new state (cleared), not the stale reconciled one.
+      screen.getByLabelText("Edit memo").focus();
+      await user.keyboard("{Escape}");
+      await screen.findByLabelText("Reconcile state c for transaction on 2020-04-01");
+    });
+
+    it("does not pull focus to the date of a later edit when the split stays locked (UXP-B42)", async () => {
+      const user = userEvent.setup();
+      // The other account's split stays reconciled, so the edit stays locked after un-reconcile.
+      await t.db.execute(
+        "UPDATE splits SET reconcile_state='y' WHERE transaction_id = ? AND account_id = ?",
+        [tx.id, groceries.id],
+      );
+      await postTransaction(t.repos.ledger, {
+        date: "2020-04-02",
+        memo: "Second",
+        splits: [
+          { account_id: fuel.id, amount_cents: 300 },
+          { account_id: checking.id, amount_cents: -300 },
+        ],
+      });
+      await openEdit(user);
+      await user.click(unreconcileButton());
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Confirm un-reconcile" }));
+      await screen.findByText("Transaction un-reconciled.");
+      expect((screen.getByLabelText("Edit date") as HTMLInputElement).disabled).toBe(true);
+      screen.getByLabelText("Edit memo").focus();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByLabelText("Edit memo")).toBeNull());
+      await user.click(screen.getByText("2020-04-02"));
+      await user.click(toolbarButton("Edit"));
+      const memo = (await screen.findByLabelText("Edit memo")) as HTMLInputElement;
+      await user.clear(memo);
+      await user.type(memo, "Typed in one go");
+      expect(memo.value).toBe("Typed in one go");
+      expect(document.activeElement).toBe(memo);
     });
 
     it("cancelling the confirm keeps the typed memo and the locked state", async () => {

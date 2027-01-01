@@ -15,11 +15,14 @@ export function DataBrokersOutlook({
   readOnly,
   onState,
   needsReadSignIn,
+  setupInBanner,
 }: {
   readOnly?: boolean;
   onState: (state: ModuleOutlookState) => void;
   /** The mailbox could not be read: ask for a new sign-in that includes reading mail. */
   needsReadSignIn?: boolean;
+  /** The page already explains the missing client ID with its own action, so the card stays out. */
+  setupInBanner?: boolean;
 }) {
   const [state, setState] = useState<ModuleOutlookState | null>(null);
   const [key, setKey] = useState<string | null>(null);
@@ -90,6 +93,7 @@ export function DataBrokersOutlook({
   }
 
   if (state === null) return null;
+  if (setupInBanner === true && state.clientId === null) return null;
   return (
     <Card title="Outlook account">
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}

@@ -376,3 +376,58 @@ describe("ReconcilePage Check # column", () => {
     });
   });
 });
+
+describe("ReconcilePage toast corner (IMP-B31)", () => {
+  let region: HTMLElement;
+  let barHeight = 0;
+  let resizeCallback: (() => void) | null = null;
+  const disconnect = vi.fn();
+
+  beforeEach(() => {
+    barHeight = 120;
+    resizeCallback = null;
+    disconnect.mockClear();
+    region = document.createElement("div");
+    region.className = "ui-toast-region";
+    document.body.appendChild(region);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resizeCallback = cb;
+        }
+        observe() {}
+        disconnect() {
+          disconnect();
+        }
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const height = this.classList.contains("reconcile-actions") ? barHeight : 0;
+      return { height, width: 0, top: 0, left: 0, right: 0, bottom: height, x: 0, y: 0 } as DOMRect;
+    });
+  });
+
+  afterEach(() => {
+    region.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("places the toast region above the action bar, follows its height, and restores on close", async () => {
+    const { unmount } = renderPage(checking.id);
+    await screen.findByText("Checking Q");
+    await waitFor(() => expect(region.style.getPropertyValue("bottom")).toContain("120px"));
+
+    barHeight = 200;
+    expect(resizeCallback).not.toBeNull();
+    resizeCallback?.();
+    expect(region.style.getPropertyValue("bottom")).toContain("200px");
+    expect(region.style.getPropertyValue("bottom")).not.toContain("120px");
+
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+    expect(region.style.getPropertyValue("bottom")).toBe("");
+  });
+});

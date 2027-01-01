@@ -298,3 +298,75 @@ describe("recurring bills in Bills to pay (the Dashboard's due and overdue)", ()
     expect(within(powerRows[0]).getByRole("button").textContent).toBe("Find payment");
   });
 });
+
+describe("Bills from another year (BG-1)", () => {
+  let t: TestDb;
+  let lib: FakeLibrary;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 0, 1, 12, 0, 0));
+    window.localStorage.setItem("finapp.bills.showAll", "true");
+    window.localStorage.setItem("finapp.bills.statusFilter", '["due"]');
+    t = openTestDb();
+    lib = createFakeLibrary();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd, args) => lib.handle(cmd, args));
+  });
+
+  afterEach(() => {
+    cleanup();
+    t.close();
+    window.localStorage.clear();
+    vi.useRealTimers();
+  });
+
+  it("names a December bill due in January in the 2027 grid and opens it in 2026", async () => {
+    const payee = await t.repos.payees.insert({ name: "Sample Electric Co" });
+    const bill = await t.repos.bills.createBill(payee.id, "2026-12");
+    await t.repos.bills.updateFields(bill.id, {
+      amount_due_cents: 5125,
+      due_date: "2027-01-05",
+      reviewed: true,
+    });
+    const user = userEvent.setup();
+    render(<BillsGridPage repos={t.repos} initialYear={2027} />);
+
+    const notice = await screen.findByText(/Not in the 2027 grid: 1 bill due from 2026/);
+    // The status-filter empty state names the bill instead of saying none exist.
+    expect((await screen.findByText(/No due bills in 2027/)).parentElement?.textContent).toContain(
+      "1 bill due from 2026",
+    );
+    expect(notice).toBeTruthy();
+    // The notice is an info alert (role status) around the text only, not the action button.
+    const alert = notice.closest('[role="status"]') as HTMLElement;
+    expect(alert.classList.contains("ui-alert--info")).toBe(true);
+    expect(alert.textContent).toContain("Not in the 2027 grid");
+    expect(within(alert).queryByRole("button")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show 2026" }).closest('[role="status"]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Show 2026" }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Grid year") as HTMLInputElement).value).toBe("2026"),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Sample Electric Co");
+    await waitFor(() =>
+      expect(screen.getByRole("rowheader", { name: "Sample Electric Co" })).toBeTruthy(),
+    );
+    expect(screen.queryByText(/Not in the 2026 grid/)).toBeNull();
+  });
+
+  it("logs no warning when the desktop bridge is missing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    invokeMock.mockReset();
+    invokeMock.mockRejectedValue(
+      new TypeError("Cannot read properties of undefined (reading 'invoke')"),
+    );
+    render(<BillsGridPage repos={t.repos} initialYear={2027} />);
+    await screen.findByRole("heading", { level: 1, name: "Bills Grid" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

@@ -317,7 +317,7 @@ describe("Manage Entities period scope", () => {
       .closest("[aria-busy]")
       ?.getAttribute("aria-busy") ?? null;
 
-  it("keeps the previous rows, marked busy, while the next period loads", async () => {
+  it("shows a loading state, not the previous period's rows, while the next period loads (UXP-B45)", async () => {
     const user = userEvent.setup();
     const real = t.repos.entityActivity.summarize.bind(t.repos.entityActivity);
     let release!: () => void;
@@ -340,9 +340,10 @@ describe("Manage Entities period scope", () => {
     expect(payeeRow("Acme")).not.toBeNull();
     await user.click(radio("All time"));
     await screen.findByRole("heading", { level: 2, name: "Payees · All time" });
-    expect(payeeRow("Acme")).not.toBeNull(); // previous rows still shown
-    expect(screen.getByText("Loading activity…")).toBeTruthy();
-    expect(busyOf()).toBe("true");
+    // The new heading never sits over the old period's rows.
+    expect(payeeRow("Acme")).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Payees" })).toBeNull();
+    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
     await act(async () => {
       release();
       await gate;

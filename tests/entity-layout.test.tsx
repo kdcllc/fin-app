@@ -350,6 +350,23 @@ describe("Manage Entities layout stylesheet", () => {
     expect(css).toMatch(/\[data-view="details"\] \.entity-list[^{]*\{[^}]*visibility:\s*hidden/);
     expect(css).not.toMatch(/\[data-view="details"\] \.entity-list[^{]*\{[^}]*display:\s*none/);
   });
+
+  it("keeps the Total summary and the pinned action buttons apart, and lets the buttons wrap", () => {
+    const actions = /\.entity-details__actions \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(actions).toMatch(/flex-wrap:\s*wrap/);
+    expect(actions).toMatch(/max-inline-size:\s*100%/);
+    expect(actions).not.toMatch(/flex:\s*none/);
+    const titles = /\.entity-details__titles \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(titles).toMatch(/min-width:\s*0/);
+    // Markup: the summary (Total) lives in the titles block; the actions are its sibling.
+    const pane = readFileSync("src/pages/entities/EntityDetailsPane.tsx", "utf8");
+    const titlesAt = pane.indexOf('className="entity-details__titles"');
+    const summaryAt = pane.indexOf('className="entity-details__summary"');
+    const actionsAt = pane.indexOf('className="entity-details__actions"');
+    expect(titlesAt).toBeGreaterThan(-1);
+    expect(summaryAt).toBeGreaterThan(titlesAt);
+    expect(actionsAt).toBeGreaterThan(summaryAt);
+  });
 });
 
 describe("Empty and fully closed books", () => {

@@ -80,6 +80,7 @@ import {
   taxLineShortLabel,
   toUiErrorMessage,
   TOTAL_LABELS,
+  withUniquePaths,
 } from "./accounts/account-utils";
 import { TOGGLEABLE_COLUMNS, useAccountColumns } from "./accounts/use-account-columns";
 
@@ -298,25 +299,28 @@ export function AccountsPage({
   const { visible, parents } = useMemo(() => flattenVisible(rows, collapsed), [rows, collapsed]);
   const allPickRows = useMemo(
     () =>
-      resolveAccountView(
-        tree,
-        { ...cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA), includeArchived: true },
-        DEFAULT_ACCOUNT_VIEW_SORT,
-      ).rows.filter((row) => row.account.parent_id !== null),
+      withUniquePaths(
+        resolveAccountView(
+          tree,
+          { ...cloneCriteria(EMPTY_ACCOUNT_VIEW_CRITERIA), includeArchived: true },
+          DEFAULT_ACCOUNT_VIEW_SORT,
+        ).rows.filter((row) => row.account.parent_id !== null),
+      ),
     [tree],
   );
   // Picker options use the tree's own predicate (matchAccountView via resolveAccountView) with
   // the picked ids ignored, so they respect every other active filter.
-  const pickRows = useMemo(
-    () =>
-      resolveAccountView(tree, { ...criteria, accountIds: [] }, DEFAULT_ACCOUNT_VIEW_SORT, {
-        reconciledCents,
-      }).rows.filter((row) => row.matched && row.account.parent_id !== null),
-    [tree, criteria, reconciledCents],
-  );
   const pickLabels = useMemo(
     () => Object.fromEntries(allPickRows.map((row) => [String(row.account.id), row.path])),
     [allPickRows],
+  );
+  const pickRows = useMemo(
+    () =>
+      // The default sort never reads reconciled balances, so they are not a dependency here.
+      resolveAccountView(tree, { ...criteria, accountIds: [] }, DEFAULT_ACCOUNT_VIEW_SORT)
+        .rows.filter((row) => row.matched && row.account.parent_id !== null)
+        .map((row) => ({ ...row, path: pickLabels[String(row.account.id)] ?? row.path })),
+    [tree, criteria, pickLabels],
   );
 
   const effectiveRef = definitionOf(viewRef, savedViews) === null ? PRESET_ALL_REF : viewRef;

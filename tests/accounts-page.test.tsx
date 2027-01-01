@@ -1633,3 +1633,57 @@ describe("AccountsPage tax lines", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });
+
+describe("AccountsPage same-named siblings and renamed roots", () => {
+  it("IMP-B28: an open account and its closed twin get distinct picker labels; the twin stays editable", async () => {
+    const user = userEvent.setup();
+    const parent = (await sys("root_expense")).id;
+    const open = await t.repos.ledger.insertAccount({
+      name: "Twin Fund",
+      type: "EXPENSE",
+      parent_id: parent,
+    });
+    const twin = await t.repos.ledger.insertAccount({
+      name: "Twin Fund",
+      type: "EXPENSE",
+      parent_id: parent,
+    });
+    await t.repos.ledger.updateAccount(twin.id, { archived: true });
+    renderPage();
+    await waitForTree();
+    await user.click(screen.getByLabelText("Show closed accounts"));
+    const input = screen.getByRole("combobox", { name: "Pick accounts" });
+    await user.click(input);
+    const labels = within(screen.getByRole("listbox", { name: "Pick accounts options" }))
+      .getAllByRole("option")
+      .map((o) => o.textContent ?? "")
+      .filter((text) => text.includes("Twin Fund"));
+    expect(labels).toHaveLength(2);
+    expect(new Set(labels).size).toBe(2);
+    expect(labels.some((l) => l.includes(`#${open.id}`))).toBe(true);
+    expect(labels.some((l) => l.includes("(closed)") && l.includes(`#${twin.id}`))).toBe(true);
+
+    const closedRow = dataRows().find(
+      (row) => nameOf(row) === "Twin Fund" && within(row).queryByText("Closed") !== null,
+    ) as HTMLElement;
+    await user.click(within(closedRow).getAllByRole("gridcell")[1]);
+    expect(toolbarButton("Edit").disabled).toBe(false);
+  });
+
+  it("IMP-B27 (characterization): accounts directly under a renamed root are found by the new root name", async () => {
+    const user = userEvent.setup();
+    const root = await sys("root_expense");
+    await t.repos.ledger.updateAccount(root.id, { name: "Spending" });
+    renderPage();
+    await waitForTree();
+    const list = await (async () => {
+      await user.click(screen.getByRole("combobox", { name: "Pick accounts" }));
+      return screen.getByRole("listbox", { name: "Pick accounts options" });
+    })();
+    const labels = within(list)
+      .getAllByRole("option")
+      .map((o) => o.textContent ?? "");
+    expect(labels).toContain("Spending:Groceries");
+    expect(labels.some((l) => l.startsWith("Expenses:"))).toBe(false);
+  });
+});

@@ -14,6 +14,7 @@ import {
   type Transaction,
 } from "../src/core";
 import { formatCents } from "../src/ui-format";
+import { carrySplits } from "../src/pages/register/helpers";
 import { RegisterPage } from "../src/pages/RegisterPage";
 import { AccountChangesContext } from "../src/account-changes";
 import { openTestDb, type TestDb } from "./support/test-db";
@@ -1860,5 +1861,77 @@ describe("RegisterPage transfer picker", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("carrySplits (UXP-B44)", () => {
+  const line = (key: number, accountText: string, memo: string, state: "n" | "c" | "y" = "n") => ({
+    key,
+    accountText,
+    debit: "",
+    credit: "",
+    memo,
+    reconcileState: state,
+  });
+  const split = (id: number, account_id: number) =>
+    ({
+      id,
+      transaction_id: 1,
+      account_id,
+      amount_cents: 0,
+      memo: null,
+      reconcile_state: "n",
+    }) as never;
+  const tx = (ids: Array<[number, number]>) =>
+    ({ id: 1, splits: ids.map(([id, account]) => split(id, account)) }) as never;
+
+  it("follows the stored split id when an outside change reordered the lines", () => {
+    const typed = [line(1, "Food", "typed a"), line(2, "Fuel", "typed b")];
+    const snapshot = tx([
+      [10, 5],
+      [11, 6],
+    ]);
+    // Outside: the lines now come in the other order.
+    const fresh = tx([
+      [11, 6],
+      [10, 5],
+    ]);
+    const base = [line(8, "Fuel", "", "c"), line(9, "Food", "", "y")];
+    const out = carrySplits(typed, snapshot, fresh, base);
+    expect(out.map((l) => l.memo)).toEqual(["typed b", "typed a"]);
+    expect(out[0].reconcileState).toBe("c");
+    expect(out[1].reconcileState).toBe("y");
+    // A reconciled line keeps the stored account, not the typed one.
+    expect(out[1].accountText).toBe("Food");
+  });
+
+  it("takes a line added outside from the fresh transaction and drops a removed one", () => {
+    const typed = [line(1, "Food", "typed a"), line(2, "Fuel", "typed b")];
+    const snapshot = tx([
+      [10, 5],
+      [11, 6],
+    ]);
+    const fresh = tx([
+      [10, 5],
+      [12, 7],
+    ]);
+    const base = [line(8, "Food", ""), line(9, "Gifts", "")];
+    const out = carrySplits(typed, snapshot, fresh, base);
+    expect(out.map((l) => l.memo)).toEqual(["typed a", ""]);
+    expect(out[1].accountText).toBe("Gifts");
+  });
+
+  it("uses the fresh lines when the typed lines were added to or removed from", () => {
+    const typed = [line(1, "Food", "a"), line(2, "Fuel", "b"), line(3, "New", "c")];
+    const snapshot = tx([
+      [10, 5],
+      [11, 6],
+    ]);
+    const fresh = tx([
+      [10, 5],
+      [11, 6],
+    ]);
+    const base = [line(8, "Food", "x"), line(9, "Fuel", "y")];
+    expect(carrySplits(typed, snapshot, fresh, base)).toEqual(base);
   });
 });

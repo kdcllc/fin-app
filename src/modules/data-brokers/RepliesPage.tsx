@@ -100,6 +100,16 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
     void Promise.resolve().then(load);
   }, [load]);
 
+  /** Business settings on its Email tab (where the client ID is set), for the default business. */
+  async function openBusinessEmailSettings() {
+    const businessId = await repos.businesses
+      .getDefaultBusiness()
+      .then((business) => business?.id ?? null)
+      .catch(() => null);
+    if (businessId === null) onOpenPage("business-settings");
+    else onOpenPage("business-settings", { businessId, businessTab: "email" });
+  }
+
   const connection = outlook?.connection ?? null;
   const clientId = outlook?.clientId ?? null;
 
@@ -267,15 +277,13 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
         }
       />
       {error !== null && <InlineAlert tone="error">{error}</InlineAlert>}
-      {outlook !== null && (clientId === null || connection === null) && (
+      {/* One message, one action: with no client ID the banner carries both and the card stays
+          out of the way; with a client ID but no account the card below has the Connect button. */}
+      {outlook !== null && clientId === null && (
         <InlineAlert tone="warning">
-          No Outlook account is connected, so replies cannot be checked.{" "}
-          {/* The client ID is set in Business settings; connecting happens in the card below. */}
-          {clientId === null ? (
-            <Button onClick={() => onOpenPage("business-settings")}>Open Business settings</Button>
-          ) : (
-            "Connect it in the Outlook account card below."
-          )}
+          No Outlook account is connected, so replies cannot be checked. Set the application
+          (client) ID in Business settings, Email tab, then connect.{" "}
+          <Button onClick={() => void openBusinessEmailSettings()}>Open Business settings</Button>
         </InlineAlert>
       )}
       {modelState === "unreachable" && (
@@ -314,7 +322,11 @@ export function RepliesPage({ repos, onOpenPage }: ModulePageProps) {
           {report.more ? " More mail is waiting; check again to read it." : ""}
         </InlineAlert>
       )}
-      <DataBrokersOutlook onState={onOutlookState} needsReadSignIn={needsReadSignIn} />
+      <DataBrokersOutlook
+        onState={onOutlookState}
+        needsReadSignIn={needsReadSignIn}
+        setupInBanner
+      />
       {replies.length === 0 && (
         <EmptyState title="No replies yet" description="Replies from brokers appear here." />
       )}

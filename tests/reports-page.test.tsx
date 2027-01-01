@@ -439,6 +439,8 @@ describe("ReportsPage", () => {
     const user = userEvent.setup();
 
     await user.selectOptions(screen.getByLabelText("Window preset"), "custom");
+    // Let the run for the new preset finish first, so no older result can land after the edits.
+    await waitFor(() => expect(screen.queryAllByText("Loading report…")).toHaveLength(0));
     fireEvent.change(screen.getByLabelText("Custom from date"), {
       target: { value: "2026-12-31" },
     });
@@ -451,7 +453,7 @@ describe("ReportsPage", () => {
     const from = screen.getByLabelText("Custom from date");
     expect(from.getAttribute("aria-invalid")).toBe("true");
     expect(from.getAttribute("aria-describedby")).toBe(message.id);
-    expect(screen.queryByRole("table")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("table")).toBeNull());
     expect(runReportQuerySpy).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
