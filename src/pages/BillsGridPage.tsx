@@ -52,7 +52,7 @@ import {
 import {
   RECURRING_TOLERANCE_CENTS,
   invokeUnavailable,
-  loadBillsToPay,
+  loadRecurringForYear,
   optionalRepos,
   useBillsToPay,
   type RecurringToPay,
@@ -262,6 +262,8 @@ export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPa
   /** Bumped after a bill change so "Bills to pay" loads again. */
   const [toPayVersion, setToPayVersion] = useState(0);
   const toPay = useBillsToPay(repos, toPayVersion);
+  /** Unpaid recurring bills of the grid year, loaded once per grid refresh. */
+  const [yearRecurring, setYearRecurring] = useState<RecurringToPay[]>([]);
   const [seenParams, setSeenParams] = useState(params);
   /** The bill each linked payment (transaction id) belongs to. */
   const [billOfPayment, setBillOfPayment] = useState<Map<number, number>>(new Map());
@@ -319,21 +321,19 @@ export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPa
       const nextGrid = await getBillPayGridForYear(repos, year, { hideEmpty: !showAll });
       const billStatuses = await refreshStatuses();
       let shown = nextGrid;
+      const hasStatement = new Set(
+        billStatuses.filter((st) => st.bill_id !== null).map((st) => `${st.payee_id}|${st.period}`),
+      );
+      const recurringItems = await loadRecurringForYear(repos, year, todayIso()).then(
+        (items) => items.filter((i) => !hasStatement.has(`${i.payee_id}|${i.period}`)),
+        () => [],
+      );
+      setYearRecurring(recurringItems);
       if (!showAll) {
         // A payee with a bill this year, or a recurring bill still to pay, but no payments
         // still gets a row (zero totals).
         const have = new Set(nextGrid.rows.map((r) => r.payee_id));
-        const today = todayIso();
-        const recurringPayees =
-          Number(today.slice(0, 4)) === year
-            ? await loadBillsToPay(repos, today).then(
-                (d) =>
-                  [...d.overdue, ...d.soon]
-                    .filter((i) => i.kind === "recurring")
-                    .map((i) => i.payee_id),
-                () => [],
-              )
-            : [];
+        const recurringPayees = recurringItems.map((i) => i.payee_id);
         const missing = new Set(
           [...billStatuses.map((st) => st.payee_id), ...recurringPayees].filter(
             (id) => !have.has(id),
@@ -684,7 +684,15 @@ export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPa
   // Status chips: payees with a bill this year in a selected status; none selected shows all.
   // Recurring bills still to pay in the grid's year, by payee and month.
   const recurringByCell = new Map<string, RecurringToPay>();
-  for (const item of toPay === null ? [] : [...toPay.overdue, ...toPay.soon]) {
+  // An earlier year keeps the to-pay list as its source; the current and later years use the
+  // year's own load.
+  const pastYear = year < Number(todayIso().slice(0, 4));
+  const recurringSource: ToPayItem[] = pastYear
+    ? toPay === null
+      ? []
+      : [...toPay.overdue, ...toPay.soon]
+    : yearRecurring;
+  for (const item of recurringSource) {
     if (item.kind === "recurring" && item.period.startsWith(`${year}-`)) {
       recurringByCell.set(`${item.payee_id}|${item.period}`, item);
     }
@@ -862,7 +870,7 @@ export function BillsGridPage({ repos, initialYear, params = null }: BillsGridPa
                   Payee
                 </th>
                 {MONTH_NAMES_SHORT.map((monthName) => (
-                  <th key={monthName} scope="col">
+                  <th key={monthName} scope="col" className="bills-grid-amount">
                     {monthName}
                   </th>
                 ))}
