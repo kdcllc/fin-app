@@ -262,7 +262,7 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
         kind: "steps",
         items: [
           "Close GnuCash first. If it has the book open, fin-app stops and tells you.",
-          "In Settings, on the **GnuCash** tab, open **Push**. Set **Push from** and click **Check**.",
+          "In Settings, on the **GnuCash** tab, open **Push**. Set **Push from** and click **Check**. **Push from** starts the day after the newest transaction already pushed to this book. If you have not pushed to it yet, it starts the day after the newest transaction imported from GnuCash.",
           "Read the list. Ticked rows are ready. Tick a row marked **May already be in GnuCash** only if you are sure it is not there yet.",
           "Click **Push** and confirm. fin-app backs up the book, writes the transactions and checks them.",
         ],
@@ -272,7 +272,9 @@ export const IMPORT_TOPICS: readonly HelpTopic[] = [
         items: [
           "Push works with a SQLite book only. For an XML book, open it in GnuCash and choose File, Save As, sqlite3.",
           "The backup is saved next to your book, with `.fin-app-backup` in its name. The result shows its exact path.",
-          "Skipped rows show the reason: an account that is not matched to a GnuCash account, a transaction that came from GnuCash, or one that was already pushed.",
+          "Skipped rows show the reason: a transaction that came from GnuCash or was already pushed, an investment transaction (share quantities), an account that is not matched to a GnuCash account or is missing in the book, a placeholder account, an unbalanced transaction, accounts in different currencies or not in a currency, a currency that does not use a fraction of 100 (such as yen), or an amount that cannot be written exactly at the account's fraction.",
+          "Each book has its own push record. If you link a different GnuCash book, nothing shows as already pushed there. If you move or rename the same book, Check recognises the transactions already in it and does not offer them again.",
+          "If GnuCash left a journal or WAL file next to the book, open the book in GnuCash and close it, then push again.",
           "Changes you make in fin-app after a push are not sent. The row shows **Changed since push**, and GnuCash keeps the version it has.",
           "If fin-app stops right after the book was replaced, those transactions show as **May already be in GnuCash** the next time you check.",
           "Do not open GnuCash while a push is running. There is a short moment, when fin-app swaps in the new book, that GnuCash must not be opened.",

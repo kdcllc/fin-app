@@ -18,6 +18,8 @@ export interface NewGnucashPush {
 export interface GnucashPushLink {
   transaction_id: number;
   push_id: number;
+  /** SHA-256 of the linked book's path: a transaction has one link per book. */
+  book_path_hash: string;
   txn_guid: string;
   content_hash: string;
 }
@@ -53,6 +55,15 @@ export interface PushSourceTransaction {
   splits: PushSourceSplit[];
 }
 
+/** A link adopted from another book hash (moved or renamed book): same txn_guid, new hash. */
+export interface AdoptedLink {
+  transaction_id: number;
+  txn_guid: string;
+  content_hash: string;
+  /** The push that made the original link; its backup path is copied to the new push row. */
+  from_push_id: number;
+}
+
 export interface GnucashPushesRepo {
   /** Transactions dated on or after `date`, by date then id, with their splits (by split id). */
   listSince(date: string): Promise<PushSourceTransaction[]>;
@@ -69,10 +80,23 @@ export interface GnucashPushesRepo {
    * `transactions.source` or `external_ref`. Returns the push id.
    */
   recordPush(push: NewGnucashPush, links: NewGnucashPushLink[]): Promise<number>;
-  /** Ids of every transaction that has a push link. */
+  /**
+   * Newest date of a transaction that has a push link under `bookPathHash`, or `null` when
+   * nothing was pushed to that book.
+   */
+  newestPushedDate(bookPathHash: string): Promise<string | null>;
+  /** Ids of every transaction that has a push link, in any book. */
   pushedIds(): Promise<number[]>;
-  /** Push links for the given transaction ids. */
-  linksFor(ids: number[]): Promise<GnucashPushLink[]>;
+  /** Push links under `bookPathHash` for the given transaction ids (chunked, any list size). */
+  linksFor(ids: number[], bookPathHash: string): Promise<GnucashPushLink[]>;
+  /** Push links for the given transaction ids under every book hash except `bookPathHash`. */
+  linksInOtherBooks(ids: number[], bookPathHash: string): Promise<GnucashPushLink[]>;
+  /**
+   * Record links for a moved or renamed book under its new hash, in one transaction: one
+   * `gnucash_pushes` row per original push (transaction_count = adopted links, backup path
+   * copied), then a link per transaction. The old book's links stay. No import links are added.
+   */
+  adoptLinks(bookPathHash: string, links: AdoptedLink[]): Promise<void>;
   /** Every push, newest first. */
   listPushes(): Promise<GnucashPush[]>;
 }
@@ -131,6 +155,30 @@ async function attachSplits(db: Database, rows: SourceRow[]): Promise<PushSource
   }));
 }
 
+const LINK_COLUMNS = "transaction_id, push_id, book_path_hash, txn_guid, content_hash";
+
+async function selectLinks(
+  db: Database,
+  ids: number[],
+  op: "=" | "<>",
+  bookPathHash: string,
+): Promise<GnucashPushLink[]> {
+  const unique = [...new Set(ids)];
+  const out: GnucashPushLink[] = [];
+  for (let offset = 0; offset < unique.length; offset += 500) {
+    const chunk = unique.slice(offset, offset + 500);
+    const marks = chunk.map(() => "?").join(", ");
+    out.push(
+      ...(await db.select<GnucashPushLink>(
+        `SELECT ${LINK_COLUMNS} FROM gnucash_push_links
+         WHERE book_path_hash ${op} ? AND transaction_id IN (${marks}) ORDER BY transaction_id`,
+        [bookPathHash, ...chunk],
+      )),
+    );
+  }
+  return out.sort((a, b) => a.transaction_id - b.transaction_id);
+}
+
 export function createGnucashPushesRepo(db: Database): GnucashPushesRepo {
   return {
     async listSince(date) {
@@ -167,8 +215,14 @@ export function createGnucashPushesRepo(db: Database): GnucashPushesRepo {
         const statements: BatchStatement[] = [];
         for (const link of links) {
           statements.push({
-            sql: "INSERT INTO gnucash_push_links (transaction_id, push_id, txn_guid, content_hash) VALUES (?, ?, ?, ?)",
-            params: [link.transaction_id, pushId, link.txn_guid, link.content_hash],
+            sql: "INSERT INTO gnucash_push_links (transaction_id, push_id, book_path_hash, txn_guid, content_hash) VALUES (?, ?, ?, ?, ?)",
+            params: [
+              link.transaction_id,
+              pushId,
+              push.book_path_hash,
+              link.txn_guid,
+              link.content_hash,
+            ],
           });
           statements.push({
             sql: "INSERT INTO gnucash_import_links (txn_guid, transaction_id) VALUES (?, ?)",
@@ -185,13 +239,52 @@ export function createGnucashPushesRepo(db: Database): GnucashPushesRepo {
       );
       return rows.map((r) => r.transaction_id);
     },
-    async linksFor(ids) {
-      if (ids.length === 0) return [];
-      const marks = ids.map(() => "?").join(", ");
-      return db.select<GnucashPushLink>(
-        `SELECT transaction_id, push_id, txn_guid, content_hash FROM gnucash_push_links WHERE transaction_id IN (${marks}) ORDER BY transaction_id`,
-        ids,
+    async newestPushedDate(bookPathHash) {
+      const rows = await db.select<{ d: string | null }>(
+        `SELECT MAX(t.date) AS d FROM transactions t
+         JOIN gnucash_push_links pl ON pl.transaction_id = t.id WHERE pl.book_path_hash = ?`,
+        [bookPathHash],
       );
+      return rows[0]?.d ?? null;
+    },
+    async linksFor(ids, bookPathHash) {
+      return selectLinks(db, ids, "=", bookPathHash);
+    },
+    async linksInOtherBooks(ids, bookPathHash) {
+      return selectLinks(db, ids, "<>", bookPathHash);
+    },
+    async adoptLinks(bookPathHash, links) {
+      if (links.length === 0) return;
+      await db.transaction(async (tx) => {
+        const byPush = new Map<number, AdoptedLink[]>();
+        for (const link of links) {
+          const list = byPush.get(link.from_push_id) ?? [];
+          list.push(link);
+          byPush.set(link.from_push_id, list);
+        }
+        for (const [fromPushId, group] of byPush) {
+          const origin = await tx.select<{ backup_path: string }>(
+            "SELECT backup_path FROM gnucash_pushes WHERE id = ?",
+            [fromPushId],
+          );
+          const res = await tx.execute(
+            "INSERT INTO gnucash_pushes (book_path_hash, backup_path, transaction_count) VALUES (?, ?, ?)",
+            [bookPathHash, origin[0]?.backup_path ?? "", group.length],
+          );
+          await tx.batch(
+            group.map((link) => ({
+              sql: "INSERT INTO gnucash_push_links (transaction_id, push_id, book_path_hash, txn_guid, content_hash) VALUES (?, ?, ?, ?, ?)",
+              params: [
+                link.transaction_id,
+                res.lastInsertId,
+                bookPathHash,
+                link.txn_guid,
+                link.content_hash,
+              ],
+            })),
+          );
+        }
+      });
     },
     async listPushes() {
       return db.select<GnucashPush>(

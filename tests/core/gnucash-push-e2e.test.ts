@@ -75,7 +75,7 @@ async function buildFixedPayload(): Promise<PushPayload> {
     ["MoneyMarket", 250000],
     ["Checking", -250000],
   ]);
-  const payload = await buildPayload(t.repos, fixture, [a, b, c]);
+  const payload = await buildPayload(t.repos, fixture, [a, b, c], "e2e-book-hash");
   return {
     transactions: payload.transactions.map((x, i) => ({
       ...x,

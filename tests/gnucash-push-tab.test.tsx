@@ -4,9 +4,11 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { localToday, type GnucashBook, type PushPayload } from "../src/core";
+import { localToday, sha256Hex, type GnucashBook, type PushPayload } from "../src/core";
+import { XML_PUSH_MESSAGE } from "../src/pages/gnucash/PushTab";
+import { refusalMessage, usePush } from "../src/pages/gnucash/use-push";
 import { GnuCashSetupSection } from "../src/pages/gnucash/GnuCashSetupSection";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -44,6 +46,7 @@ vi.mock("../src/gnucash-push", () => ({
 }));
 
 let t: TestDb;
+let BOOK_HASH = "";
 let ids: Record<string, number>;
 let errorSpy: ReturnType<typeof vi.spyOn>;
 
@@ -73,6 +76,7 @@ async function addTxn(date: string, cents: number): Promise<number> {
 
 beforeEach(async () => {
   t = openTestDb();
+  BOOK_HASH = await sha256Hex(new TextEncoder().encode(BOOK));
   ids = {
     Checking: await mk("Checking", "ASSET", CHECKING),
     Electric: await mk("Electric", "EXPENSE", ELECTRIC),
@@ -133,7 +137,7 @@ describe("Push tab", () => {
     await openPush(user);
     await check(user);
     await user.click(await screen.findByRole("checkbox", { name: /Push Invented/ }));
-    const button = screen.getByRole("button", { name: "Push 0 transactions" });
+    const button = screen.getByRole("button", { name: "Push" });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Tick at least one transaction to push.")).toBeTruthy();
   });
@@ -152,7 +156,7 @@ describe("Push tab", () => {
     await screen.findByText(/Wrote 1 transaction, verified/);
     expect(screen.getByText(/\/tmp\/invented\.fin-app-backup/)).toBeTruthy();
     expect(pushMock).toHaveBeenCalledTimes(1);
-    expect((await t.repos.gnucashPushes.linksFor([id])).length).toBe(1);
+    expect((await t.repos.gnucashPushes.linksFor([id], BOOK_HASH)).length).toBe(1);
     await check(user, "Check again");
     await screen.findByText("Skipped");
     expect(screen.getByText("already pushed")).toBeTruthy();
@@ -170,7 +174,7 @@ describe("Push tab", () => {
     await user.click(await screen.findByRole("button", { name: "Push 1 transaction" }));
     await user.click(screen.getByRole("button", { name: "Push" }));
     await screen.findByText("GnuCash has the book open. Close it and try again.");
-    expect((await t.repos.gnucashPushes.linksFor([id])).length).toBe(0);
+    expect((await t.repos.gnucashPushes.linksFor([id], BOOK_HASH)).length).toBe(0);
     expect(await t.repos.gnucashPushes.listPushes()).toHaveLength(0);
   });
 
@@ -191,7 +195,9 @@ describe("Push tab", () => {
     await user.click(screen.getByRole("button", { name: "Push" }));
     await screen.findByText(/verification failed/);
     expect(screen.getByText(/Backup: \/tmp\/invented-b\.fin-app-backup/)).toBeTruthy();
-    await waitFor(async () => expect((await t.repos.gnucashPushes.linksFor([id])).length).toBe(1));
+    await waitFor(async () =>
+      expect((await t.repos.gnucashPushes.linksFor([id], BOOK_HASH)).length).toBe(1),
+    );
   });
 
   it("after a successful push, a recording failure clears the list, blocks Push and shows the backup path", async () => {
@@ -224,7 +230,7 @@ describe("Push tab", () => {
     probeMock.mockResolvedValue({ status: "xml" });
     render(<GnuCashSetupSection repos={t.repos} />);
     await user.click(await screen.findByRole("tab", { name: "Push" }));
-    await screen.findByText("Save the book as SQLite in GnuCash to push from fin-app");
+    await screen.findByText(XML_PUSH_MESSAGE);
     expect(screen.queryByRole("button", { name: "Check" })).toBeNull();
   });
   it("leaves a possible duplicate unticked but tickable, after moving the date back", async () => {
@@ -242,8 +248,107 @@ describe("Push tab", () => {
     expect(screen.getByText("May already be in GnuCash")).toBeTruthy();
     expect(box.checked).toBe(false);
     expect(box.disabled).toBe(false);
-    expect(
-      (screen.getByRole("button", { name: "Push 0 transactions" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect((screen.getByRole("button", { name: "Push" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("refusal messages (G9, G6)", () => {
+  it("shows the open-and-close message for the writer's leftover-sidecar refusal", () => {
+    // the exact text gnucash_writer.rs sends when a journal, WAL or shm file is left next to the book
+    const fromWriter = "GnuCash may not have closed the book cleanly; open and close it in GnuCash";
+    expect(refusalMessage({ code: "locked", message: fromWriter })).toMatch(
+      /open and close it in GnuCash/,
+    );
+    expect(refusalMessage({ code: "locked", message: "Close GnuCash first" })).toBe(
+      "GnuCash has the book open. Close it and try again.",
+    );
+  });
+
+  it("ends the changed-during-push text with a period", () => {
+    expect(refusalMessage({ code: "changed_during_push", message: "x" })).toMatch(/\.$/);
+  });
+});
+
+describe("Push tab states (G6, G8, G15)", () => {
+  it("re-checks when Push from changes after a check, and the probe refreshes after a push", async () => {
+    const user = userEvent.setup();
+    await addTxn("2026-01-08", 4858);
+    await addTxn(localToday(), 1200);
+    pushMock.mockImplementation(async (_p: string, payload: PushPayload) => pushPayloadOk(payload));
+    await openPush(user);
+    await check(user);
+    await screen.findByText(/1 found: 1 ready/);
+    expect(readBookMock).toHaveBeenCalledTimes(1);
+    const from = screen.getByRole("textbox", { name: "Push from" });
+    await user.clear(from);
+    await user.type(from, "2026-01-01");
+    await user.tab();
+    await screen.findByText(/2 found/);
+    expect(readBookMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    const probesBefore = probeMock.mock.calls.length;
+    await user.click(await screen.findByRole("button", { name: /^Push 1 transaction$/ }));
+    await user.click(screen.getByRole("button", { name: "Push" }));
+    await screen.findByText(/Wrote 1 transaction, verified/);
+    await waitFor(() => expect(probeMock.mock.calls.length).toBeGreaterThan(probesBefore));
+  });
+
+  it("styles each status chip differently", async () => {
+    const user = userEvent.setup();
+    await addTxn(localToday(), 4858);
+    await addTxn("2026-01-08", 4858);
+    await openPush(user);
+    const from = screen.getByRole("textbox", { name: "Push from" });
+    await user.clear(from);
+    await user.type(from, "2026-01-01");
+    await user.tab();
+    await check(user);
+    const ready = await screen.findByText("Ready");
+    const dup = screen.getByText("May already be in GnuCash");
+    expect(ready.getAttribute("style")).toContain("--color-positive");
+    expect(dup.getAttribute("style")).toContain("--color-warning");
+    expect(ready.getAttribute("style")).not.toBe(dup.getAttribute("style"));
+  });
+
+  it("says the push was recorded when refreshing the book status fails afterwards", async () => {
+    const id = await addTxn(localToday(), 4858);
+    pushMock.mockImplementation(async (_p: string, payload: PushPayload) => pushPayloadOk(payload));
+    const onPushed = vi.fn().mockRejectedValue(new Error("probe unavailable"));
+    const { result } = renderHook(() => usePush({ repos: t.repos, bookPath: BOOK, onPushed }));
+    await waitFor(() => expect(result.current.pushFrom).not.toBe(""));
+    await act(async () => {
+      await result.current.check();
+    });
+    await waitFor(() => expect(result.current.ticked.size).toBe(1));
+    await act(async () => {
+      await result.current.push();
+    });
+    expect(result.current.error).toMatch(/The push was recorded/);
+    expect(result.current.error).not.toMatch(/could not finish recording/);
+    expect(result.current.outcome).not.toBeNull();
+    expect((await t.repos.gnucashPushes.linksFor([id], BOOK_HASH)).length).toBe(1);
+  });
+
+  it("shows the reason, not 'Push 0 transactions', when there is nothing to push", async () => {
+    const user = userEvent.setup();
+    await openPush(user);
+    await check(user);
+    await screen.findByText("There is nothing to push from this date.");
+    expect(screen.queryByRole("button", { name: /Push 0/ })).toBeNull();
+    const button = screen.getByRole("button", { name: "Push" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-describedby")).toBe("gnucash-push-reason");
+  });
+
+  it("tells the user Check works with GnuCash open and Push needs it closed", async () => {
+    const user = userEvent.setup();
+    await openPush(user);
+    expect(screen.getByText(/GnuCash can stay open/)).toBeTruthy();
+  });
+
+  it("the XML message says how to convert the book and ends with a period", () => {
+    expect(XML_PUSH_MESSAGE).toMatch(/Save As/);
+    expect(XML_PUSH_MESSAGE).toMatch(/sqlite3/);
+    expect(XML_PUSH_MESSAGE).toMatch(/\.$/);
   });
 });
