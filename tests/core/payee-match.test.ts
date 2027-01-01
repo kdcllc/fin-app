@@ -30,6 +30,17 @@ describe("text-match move", () => {
   it("agent-tools still exports the same functions", () => {
     expect(normalizeText).toBe(textMatch.normalizeText);
     expect(matchScore).toBe(textMatch.matchScore);
+    // One score function: the prepared variant is gone, and precomputed grams score the same.
+    expect("matchScorePrepared" in textMatch).toBe(false);
+    for (const [q, c] of [
+      ["acme", "acme hardware"],
+      ["acme store", "acme stores"],
+      ["north", "southwind"],
+    ]) {
+      expect(textMatch.matchScore(q, c, textMatch.trigramSet(q), textMatch.trigramSet(c))).toBe(
+        textMatch.matchScore(q, c),
+      );
+    }
     expect(normalizeText("A-B  c")).toBe("a b c");
     expect(matchScore("acme", "acme")).toBe(1);
   });

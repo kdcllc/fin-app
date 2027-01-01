@@ -32,6 +32,23 @@ function p(id: number, extra: Partial<Payment> = {}): Payment {
 }
 const ids = (rows: Payment[]) => rows.map((r) => r.id);
 
+describe("applyPaymentQuery search stays within one field", () => {
+  it("does not match a needle that spans the end of one field and the start of the next", () => {
+    const rows = [p(1, { payee_id: 3, memo: "rent" }), p(2, { payee_id: 2, memo: "a" })];
+    // "Gamma" + joiner + "rent": a pasted line break must not bridge two fields.
+    expect(applyPaymentQuery(rows, { search: "a\nr" }, names)).toEqual([]);
+    expect(applyPaymentQuery(rows, { search: "ta\na" }, names)).toEqual([]);
+    expect(ids(applyPaymentQuery(rows, { search: "gamma" }, names))).toEqual([1]);
+  });
+
+  it("still matches each field on its own", () => {
+    const rows = [p(1, { payee_id: 3, memo: "monthly rent", check_number: "77" })];
+    for (const q of ["gam", "rent", "77"]) {
+      expect(applyPaymentQuery(rows, { search: q }, names)).toHaveLength(1);
+    }
+  });
+});
+
 describe("applyPaymentQuery check number search", () => {
   it("search matches the check number as it matches the memo", () => {
     const rows = [p(1, { memo: "Rent", check_number: "1042" }), p(2, { memo: "Rent" })];

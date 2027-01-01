@@ -173,7 +173,12 @@ const createAccount = defineTool(
     }
     const type = parent.type;
     if (subtype !== null && type !== "ASSET" && type !== "LIABILITY") {
-      bad("a subtype applies to asset and liability accounts only");
+      const listFor = (k: "ASSET" | "LIABILITY"): string =>
+        (ALLOWED_SUBTYPES[k] ?? []).map((s) => SUBTYPE_LABEL[s]).join(", ");
+      throw new AgentToolError(
+        "needs_input",
+        `a subtype applies to asset and liability accounts only, not a ${KIND_LABEL[type]} account; ask the user to drop the subtype or pick a parent of the right kind (asset: ${listFor("ASSET")}; liability: ${listFor("LIABILITY")})`,
+      );
     }
     const allowedSubtypes = ALLOWED_SUBTYPES[type] ?? [];
     if (subtype !== null && !allowedSubtypes.includes(subtype)) {
@@ -648,12 +653,34 @@ export function executeLedgerAction(
   }
   const first = byKey.get(claimKey);
   if (first !== undefined) return first;
-  const run = runLedgerAction(repos, action).then((outcome) => {
+  const run = guardedRun(repos, action, claimKey).then((outcome) => {
     if (!outcome.ok) byKey.delete(claimKey);
     return outcome;
   });
   byKey.set(claimKey, run);
   return run;
+}
+
+/**
+ * A keyed call (`call-<id>`) also checks the stored row, so a reload (a fresh in-memory claim)
+ * cannot run a proposal that is already finalized or was never confirmed.
+ */
+async function guardedRun(
+  repos: Repositories,
+  action: LedgerAction,
+  claimKey: string,
+): Promise<LedgerActionOutcome> {
+  const id = /^call-(\d+)$/.exec(claimKey);
+  if (id !== null) {
+    const row = await repos.chat.getToolCallAction(Number(id[1]));
+    if (row === null || row.actionResultJson !== null || row.actionStatus !== "confirmed") {
+      return {
+        ok: false,
+        message: "This action was already handled or is not confirmed, so nothing was written.",
+      };
+    }
+  }
+  return runLedgerAction(repos, action);
 }
 
 async function runLedgerAction(
@@ -676,14 +703,19 @@ async function runLedgerAction(
 // Write intent: the ledger write tools are offered only when the turn may need them
 
 const WRITE_VERBS =
-  /\b(add(ed|ing)?|creat(e|ed|ing)|record(ed|ing)?|pa(y|id|ying)|deposit(ed|ing)?|buy|bought|buying|purchas(e|ed|ing)|transfer(red|ring)?|mak(e|ing)|made|log(ged|ging)?|enter(ed|ing)?|mov(e|ed|ing)|book(ed|ing)?|charg(e|ed|ing)|receiv(e|ed|ing)|open(ed|ing)? (an? |the |my )?(new )?(\w+ ){0,2}account|set(ting)? up|new (\w+ ){0,2}account)\b/i;
+  /\b(add(ed|ing)?|creat(e|ed|ing)|record(ed|ing)?|pa(y|id|ying)|deposit(ed|ing)?|buy|bought|buying|purchas(e|ed|ing)|transfer(red|ring)?|mak(e|ing)|made|log(ged|ging)?|enter(ed|ing)?|mov(e|ed|ing)|book(ed|ing)?|charg(e|ed|ing)|receiv(e|ed|ing)|open(ed|ing)? (an? |the |my )?(new )?(\w+ ){0,2}account|set(ting)? up|new (\w+ ){0,2}account|start(ed|ing)? (an? |the |my )?(new )?(\w+ ){0,2}account|(need|want|wish)(s|ed)? (to (have|get|open|start|set up|create|make) )?(an? |the |my )?(new )?(\w+ ){0,2}account)\b/i;
 const WRITE_NOUNS = /\b(payments?|deposits?|transfers?|purchases?)\b/i;
 const READ_START = /^\s*(what|how|show|list|which|when|why|compare)\b/i;
+/** A question about the past or a total ("Did I pay…", "Total payments…?"): a read, whatever nouns it has. */
+const PAST_OR_TOTAL_QUESTION = /^\s*(did|have|has|was|were|total|sum|count)\b/i;
+/** A past-tense opener that also asks to record ("Was charged $45 at X, add it"): not a read. */
+const RECORD_REQUEST = /\b(add|log|record|enter|save|book)\b/i;
 const MONEY_AMOUNT = /\$\s?\d|\b\d+\.\d{2}\b|\b\d[\d,]*(\.\d+)?\s+dollars?\b/i;
 
 /** The slice of an earlier chat message the intent check reads. */
 export interface IntentMessage {
   role: string;
+  content?: string;
   toolCalls?: readonly { name: string }[];
 }
 
@@ -694,6 +726,12 @@ export interface IntentMessage {
  * the tool specs' share of the context window.
  */
 export function isLedgerWriteRequest(question: string, earlier: readonly IntentMessage[]): boolean {
+  if (
+    PAST_OR_TOTAL_QUESTION.test(question) &&
+    !(RECORD_REQUEST.test(question) && !/\?\s*$/.test(question))
+  ) {
+    return false;
+  }
   if (WRITE_VERBS.test(question)) return true;
   // A plain read question never offers the tools; the nouns and amounts below only count otherwise.
   if (!READ_START.test(question)) {
@@ -701,6 +739,22 @@ export function isLedgerWriteRequest(question: string, earlier: readonly IntentM
     // Unsure means yes: a message with a money amount offers the tools.
     if (MONEY_AMOUNT.test(question)) return true;
   }
-  const last = [...earlier].reverse().find((m) => m.role === "assistant");
-  return last?.toolCalls?.some((c) => c.name.startsWith(LEDGER_TOOL_PREFIX)) ?? false;
+  let lastAt = -1;
+  for (let i = earlier.length - 1; i >= 0; i--) {
+    if (earlier[i].role === "assistant") {
+      lastAt = i;
+      break;
+    }
+  }
+  if (lastAt < 0) return false;
+  const last = earlier[lastAt];
+  if (last.toolCalls?.some((c) => c.name.startsWith(LEDGER_TOOL_PREFIX))) return true;
+  // A plain-text clarifying question keeps the write intent of the request it asked about.
+  if (last.content?.trim().endsWith("?")) {
+    for (let j = lastAt - 1; j >= 0; j--) {
+      if (earlier[j].role !== "user") continue;
+      return isLedgerWriteRequest(earlier[j].content ?? "", earlier.slice(0, j));
+    }
+  }
+  return false;
 }

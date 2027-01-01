@@ -1117,6 +1117,9 @@ export function isPossibleMissedLine(u: UnparsedLine): boolean {
   );
 }
 
+/** A gate result that also says which sign kind the balance equation was worked out with. */
+export type SignedPdfGate = PdfGateResult & { sign: "bank" | "card" };
+
 /**
  * Math gate over a parsed statement. `balances` are as the statement states them: bank as
  * written, card as the amount owed (positive). `runningBalances` align with `statement.lines`.
@@ -1127,7 +1130,7 @@ export function runPdfGate(
   balances: { opening: number | null; closing: number | null; sign?: "bank" | "card" },
   runningBalances: (number | null)[],
   coverage: { total_runs: number; classified_runs: number; unparsed: number },
-): PdfGateResult {
+): SignedPdfGate {
   const card = balances.sign === "card";
   const sum = statement.lines.reduce((s, l) => s + l.amount_cents, 0);
   const checks: PdfGateCheck[] = [];
@@ -1221,7 +1224,7 @@ export function runPdfGate(
     });
   }
 
-  return { ok: checks.every((c) => c.ok), checks };
+  return { ok: checks.every((c) => c.ok), checks, sign: card ? "card" : "bank" };
 }
 
 // ---------------------------------------------------------------------------
@@ -1259,7 +1262,8 @@ function readingsFor(
     );
     return { layout, body, gate };
   };
-  if (layout.sign === "card") return [read("ignored")];
+  // A card has no sections, but a heading is still never part of the payee above it.
+  if (layout.sign === "card") return [read("text")];
   const sectioned = read("direction");
   return sectioned.body.sectionsApplied ? [sectioned, read("text")] : [sectioned];
 }
@@ -1356,9 +1360,11 @@ export function parsePdfText(
   const isProvided = provided !== null;
   const readings = readingsFor(lines, totalRuns, firstLayout, isProvided);
   let chosen = pickReading(readings);
-  if (!isProvided && !readings.some(balances)) {
+  // The other sign kind is tried whenever the first does not balance, saved layout or not: a saved
+  // layout with the wrong kind must not keep a statement from reading.
+  if (!readings.some(balances)) {
     const sign = firstLayout.sign === "bank" ? "card" : "bank";
-    const other = readingsFor(lines, totalRuns, { ...firstLayout, sign }, false);
+    const other = readingsFor(lines, totalRuns, { ...firstLayout, sign }, isProvided);
     chosen = other.find(balances) ?? chosen;
   }
   const { layout, body, gate } = chosen;

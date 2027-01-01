@@ -305,6 +305,54 @@ describe("clarifyQuestion: grounding of abbreviations and amount words", () => {
   });
 });
 
+describe("clarifyQuestion: made-up amounts in words and with a suffix (IMP-B44)", () => {
+  const out = async (text: string, question: string) =>
+    (
+      (await clarifyQuestion(new Fake(proceed(text)), base({ question }))) as {
+        interpretation: string | null;
+      }
+    ).interpretation;
+
+  it("a spelled-out amount not in the question is dropped; one in the question is kept", async () => {
+    expect(await out("Payments over fifty dollars.", "Large widget spend?")).toBeNull();
+    expect(await out("Payments over twenty-five bucks.", "Large widget spend?")).toBeNull();
+    expect(await out("Payments over fifty dollars.", "Payments over fifty dollars?")).toBe(
+      "Payments over fifty dollars.",
+    );
+  });
+
+  it("a suffixed amount is a different number from the plain one", async () => {
+    expect(await out("Spending above $15k.", "Spending above $15?")).toBeNull();
+    expect(await out("Spending above $15k.", "Large widget spend?")).toBeNull();
+    expect(await out("Spending above $15k.", "Spending above $15k?")).toBe("Spending above $15k.");
+    expect(await out("Spending above 2m.", "Spending above 2M?")).toBe("Spending above 2m.");
+  });
+
+  it("every month alias maps to its month, and only to it", async () => {
+    const table: [string, string][] = [
+      ["jan", "january"],
+      ["feb", "february"],
+      ["mar", "march"],
+      ["apr", "april"],
+      ["jun", "june"],
+      ["jul", "july"],
+      ["aug", "august"],
+      ["sep", "september"],
+      ["sept", "september"],
+      ["oct", "october"],
+      ["nov", "november"],
+      ["dec", "december"],
+    ];
+    for (const [short, long] of table) {
+      expect(await out(`Widgets in ${long}.`, `Widgets in ${short}?`)).toBe(`Widgets in ${long}.`);
+      expect(await out(`Widgets in ${short}.`, `Widgets in ${long}?`)).toBe(`Widgets in ${short}.`);
+    }
+    expect(await out("Widgets in May.", "Widgets in May?")).toBe("Widgets in May.");
+    expect(await out("Widgets in June.", "Widgets in Jan?")).toBeNull();
+    expect(await out("Widgets in Dec.", "Widgets in Nov?")).toBeNull();
+  });
+});
+
 describe("clarifyQuestion: prompt hygiene and robustness", () => {
   const userContent = (p: Fake): string => p.requests[0].messages[1].content;
 

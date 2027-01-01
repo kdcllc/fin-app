@@ -4,8 +4,14 @@
  */
 import type { Payee } from "./entities";
 import type { Repositories } from "./index";
-import { GENERIC_WORDS, keyDroppedDigits, statementNameKey } from "./payee-key";
-import { matchScorePrepared, normalizeText, trigramSet } from "./text-match";
+import {
+  GENERIC_WORDS,
+  keyDroppedDigits,
+  legacyStatementNameKey,
+  payeeNameKey,
+  statementNameKey,
+} from "./payee-key";
+import { matchScore, normalizeText, trigramSet } from "./text-match";
 
 export interface PayeeMatchCandidate {
   payee_id: number;
@@ -39,11 +45,7 @@ function collapse(value: string): string {
 }
 
 /** `normalizeText` with an apostrophe inside a word joining it: "Wendy's" is the word "wendys". */
-function normalizeName(value: string): string {
-  return normalizeText(
-    value.replace(/([\p{L}\p{N}])['\u2018\u2019\u02BC](?=[\p{L}\p{N}])/gu, "$1"),
-  );
-}
+const normalizeName = payeeNameKey;
 
 /** Drop leading processor markers from normalized text, repeatedly. */
 function dropMarkers(text: string): string {
@@ -210,8 +212,8 @@ export function matchPayee(
   if (cleaned !== "") {
     for (const p of prepared.live) {
       const score = Math.max(
-        matchScorePrepared(cleaned, queryGrams, p.name, p.grams) ?? 0,
-        matchScorePrepared(p.name, p.grams, cleaned, queryGrams) ?? 0,
+        matchScore(cleaned, p.name, queryGrams, p.grams) ?? 0,
+        matchScore(p.name, cleaned, p.grams, queryGrams) ?? 0,
       );
       if (score > 0) scored.push({ payee_id: p.payee.id, name: p.payee.name, score });
     }
@@ -236,7 +238,12 @@ export function matchPayee(
   });
 
   const key = statementNameKey(raw);
-  const alias = key === null ? undefined : aliasByKey.get(key);
+  const legacyKey = legacyStatementNameKey(raw);
+  const alias =
+    key === null
+      ? undefined
+      : (aliasByKey.get(key) ??
+        (legacyKey === null || legacyKey === key ? undefined : aliasByKey.get(legacyKey)));
   const exact = prepared.exact.get(collapse(raw));
   const exactFirst = exact !== undefined && key !== null && keyDroppedDigits(raw, key);
   if (alias !== undefined && !exactFirst) {
@@ -277,7 +284,13 @@ export async function loadPayeeMatchContext(
   texts: (string | null)[],
 ): Promise<{ payees: Payee[]; aliasByKey: Map<string, AliasHit> }> {
   const payees = await repos.payees.list();
-  const keys = texts.map((t) => statementNameKey(t)).filter((k): k is string => k !== null);
+  const keys = [
+    ...new Set(
+      texts
+        .flatMap((t) => [statementNameKey(t), legacyStatementNameKey(t)])
+        .filter((k): k is string => k !== null),
+    ),
+  ];
   const aliasByKey = new Map<string, AliasHit>();
   for (const a of await repos.payeeAliases.findByKeys(keys)) {
     aliasByKey.set(a.alias_key, { payee_id: a.payee_id, payee_name: a.payee_name });

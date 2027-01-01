@@ -362,6 +362,69 @@ describe("card layout", () => {
   });
 });
 
+describe("card layout: headings and saved layouts", () => {
+  function sectionedCard(): PdfTextDocument {
+    const runs: PdfTextRun[] = [
+      run("Example Rewards Card", 40, 40),
+      run("Credit Card Statement", 40, 60),
+      run("Statement Period 12/16/2023 - 01/15/2024", 40, 80),
+      run("Previous Balance", X.desc, 120),
+      run("500.00", X.bal, 120),
+      run("Date", X.date, 150),
+      run("Description", X.desc, 150),
+      run("Amount", X.amt, 150),
+      run("12/20", X.date, 170),
+      run("HARDWARE STORE", X.desc, 170),
+      run("50.00", X.amt, 170),
+      run("Credits", X.desc, 190),
+      run("Date", X.date, 210),
+      run("Description", X.desc, 210),
+      run("Amount", X.amt, 210),
+      run("01/05", X.date, 230),
+      run("PAYMENT THANK YOU", X.desc, 230),
+      run("100.00CR", X.amt, 230),
+      run("New Balance", X.desc, 270),
+      run("450.00", X.bal, 270),
+    ];
+    return doc([page(0, runs)]);
+  }
+
+  it("IMP-B22: a section heading under a charge is not part of the payee", () => {
+    const out = parseOk(sectionedCard());
+    expect(out.layout.sign).toBe("card");
+    expect(out.statement.lines.map((l) => l.payee)).toEqual([
+      "HARDWARE STORE",
+      "PAYMENT THANK YOU",
+    ]);
+  });
+
+  it("IMP-B23: a saved layout with the wrong card kind is re-checked and read as a bank", () => {
+    const heuristic = parseOk(bankDoc()).layout;
+    const wrong = { ...heuristic, sign: "card" as const };
+    const out = parsePdfText(bankDoc(), { layout: wrong });
+    expect(out.status).toBe("ok");
+    expect(out.layout?.sign).toBe("bank");
+    expect(out.statement?.lines.map((l) => l.amount_cents)).toEqual([-450, 200000, -12025]);
+  });
+
+  it("IMP-B21: a failed gate carries its sign kind as a field", () => {
+    const st = parseOk(bankDoc()).statement;
+    const gate = runPdfGate(st, { opening: 100000, closing: 1, sign: "card" }, [], {
+      total_runs: 0,
+      classified_runs: 0,
+      unparsed: 0,
+    });
+    expect(gate.sign).toBe("card");
+    expect(
+      runPdfGate(st, { opening: 1, closing: 1 }, [], {
+        total_runs: 0,
+        classified_runs: 0,
+        unparsed: 0,
+      }).sign,
+    ).toBe("bank");
+  });
+});
+
 describe("year inference with MMM D", () => {
   it("places a December date in a January-ending period in the previous year", () => {
     const runs: PdfTextRun[] = [
@@ -1575,7 +1638,9 @@ describe("when sections are not trusted", () => {
     const card = read(TWO_SECTIONS, { title: "Credit Card Statement" });
     expect(amounts(card)).toEqual([-9000, -4000]);
     expect(uncertain(card)).toEqual([false, false]);
-    expect(card.statement?.lines.every((l) => l.previous_line_key === undefined)).toBe(true);
+    // A heading never joins the payee above it (IMP-B22); the old key, with the heading, is remembered.
+    expect(card.statement?.lines.map((l) => l.payee)).toEqual(["ALPHA PAY", "CORNER MACHINE"]);
+    expect(card.statement?.lines.some((l) => l.previous_line_key !== undefined)).toBe(true);
   });
 });
 
@@ -1641,13 +1706,13 @@ describe("bank or card", () => {
     expect(out.layout?.sign).toBe("bank");
     expect(amounts(out)).toEqual([9000]);
     expect(out.status).toBe("ok");
-    // A given layout keeps its kind.
+    // A given layout with the wrong kind is re-checked: the kind that balances is the one used.
     if (out.layout === null) throw new Error("no layout");
     const given = parsePdfText(sketch(lines, { title: "Invented Account", drcr: true }), {
       layout: { ...out.layout, sign: "card" },
     });
-    expect(given.layout?.sign).toBe("card");
-    expect(given.status).toBe("gate_failed");
+    expect(given.layout?.sign).toBe("bank");
+    expect(given.status).toBe("ok");
   });
 
   it.each(["Deposits and Additions", "Deposits 90.00"])(

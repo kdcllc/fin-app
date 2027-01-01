@@ -809,6 +809,50 @@ describe("import review: category ids, aliases and alias-aware duplicates", () =
     );
   });
 
+  it("checks every category_id with a fixed number of queries, whatever the row count", async () => {
+    const cat = await t.repos.ledger.insertAccount({
+      name: "Refunds",
+      type: "INCOME",
+      parent_id: await rootId("root_income"),
+    });
+    const selectsFor = async (n: number): Promise<number> => {
+      const rows = Array.from({ length: n }, (_, i) =>
+        row({
+          id: `b${n}-${i}`,
+          date: `2026-0${n === 1 ? 4 : 5}-${String(i + 1).padStart(2, "0")}`,
+          source_row: 100 + i + (n === 1 ? 0 : 50),
+          category_id: cat.id,
+        }),
+      );
+      const before = t.calls.length;
+      await commit(rows);
+      return t.calls
+        .slice(before)
+        .filter((c) => c.kind === "select" && /FROM accounts WHERE id = \?/.test(c.sql)).length;
+    };
+    const one = await selectsFor(1);
+    const many = await selectsFor(12);
+    expect(one).toBe(0);
+    expect(many).toBe(0);
+  });
+
+  it("flags a re-read row whose cell moved as a potential duplicate, never as new", async () => {
+    await commit([row({ id: "first", source_row: 2, source_col: 2 })]);
+    const [moved] = await annotateImportRowsWithDedup(t.repos, [
+      row({ id: "moved", source_row: 40, source_col: 5 }),
+    ]);
+    expect(moved.dedup).toEqual({ kind: "potential_duplicate", decision: null, match_count: 1 });
+  });
+
+  it("cannot recognise an edited re-read row: the stored data has no row content to compare", async () => {
+    await commit([row({ id: "first", source_row: 2, source_col: 2 })]);
+    const [edited] = await annotateImportRowsWithDedup(t.repos, [
+      row({ id: "edited", amount_cents: 9999, source_row: 2, source_col: 2 }),
+    ]);
+    // Documented limit of IMP-B37: without a schema change the edited cell reads as new.
+    expect(edited.dedup.kind).toBe("new");
+  });
+
   it("refuses the row's own account as its category", async () => {
     await commit([row({ id: "seed" })]);
     const own = await t.db.select<{ id: number }>(

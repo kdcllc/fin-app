@@ -1,5 +1,12 @@
 import type { BatchStatement, SqlValue } from "./db";
-import type { Account, AccountKind, Category, Payee, XlsxBusinessKey } from "./entities";
+import type {
+  Account,
+  AccountKind,
+  Category,
+  LedgerAccount,
+  Payee,
+  XlsxBusinessKey,
+} from "./entities";
 import type { XlsxCellKey, XlsxIdentityRow } from "./repositories/ledger";
 import type { Repositories } from "./index";
 import { statementNameKey } from "./payee-key";
@@ -637,10 +644,17 @@ export async function commitReviewedImport(
     rowsToInsert.push(row);
   }
 
-  // Explicit category accounts are checked before anything is written.
+  // Explicit category accounts are checked before anything is written, in one query.
+  const needsCategoryCheck = rowsToInsert.some(
+    (row) => row.category_id !== undefined && row.category_id !== null,
+  );
+  const accountById = new Map<number, LedgerAccount>();
+  if (needsCategoryCheck) {
+    for (const account of await repos.ledger.listAccounts()) accountById.set(account.id, account);
+  }
   for (const row of rowsToInsert) {
     if (row.category_id === undefined || row.category_id === null) continue;
-    const category = await repos.ledger.getAccount(row.category_id);
+    const category = accountById.get(row.category_id) ?? null;
     const own = maps.accountsByName.get(keyOf(row.account_name));
     if (
       category === null ||

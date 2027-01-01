@@ -22,6 +22,23 @@ export const ATTACHMENT_CTX_FRACTION = 0.5;
 const WINDOW_FRACTION = 0.75;
 const NAME_MAX = 120;
 
+/** Tokens an image may cost a vision model, by its size; bounded so one picture cannot fill the window. */
+const IMAGE_TOKENS_MIN = 576;
+const IMAGE_TOKENS_MAX = 2048;
+
+/**
+ * Characters of the context window the images take, on the same chars/4 scale as the text: the
+ * size of each base64 image (about 1 token per 100 bytes) within a floor and a ceiling.
+ */
+export function imageContextChars(images: readonly string[]): number {
+  let tokens = 0;
+  for (const image of images) {
+    const bytes = Math.floor((image.length * 3) / 4);
+    tokens += Math.min(IMAGE_TOKENS_MAX, Math.max(IMAGE_TOKENS_MIN, Math.ceil(bytes / 100)));
+  }
+  return tokens * 4;
+}
+
 /** Escape `<` and `>` so data can never open or close a tag. */
 export function escapeAngles(s: string): string {
   return s.replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
@@ -71,7 +88,8 @@ function fairShares(lengths: number[], cap: number): number[] {
   return shares;
 }
 
-const AMOUNT = /(\()?([-−])?(\$)?\s?([-−])?(\d(?:[\d,]*\d)?(?:\.\d+)?)/g;
+/** A minus straight after the number (`45.10-`) is a sign; one before a digit (`10-20`) is a range. */
+const AMOUNT = /(\()?([-−])?(\$)?\s?([-−])?(\d(?:[\d,]*\d)?(?:\.\d+)?)([-−](?![\d$.]))?/g;
 const GROUPED = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
 /** Text before a number that makes its minus a range (`10.00-20.00`), not a sign. */
 const RANGE_BEFORE = /\d[-−]\$?\s?$/;
@@ -137,8 +155,9 @@ export function extractAttachmentFigures(text: string): string[] {
     const dollar = m[3] !== undefined;
     const start = m.index + m[0].length - num.length;
     const signed =
-      (m[1] ?? m[2] ?? m[4]) !== undefined &&
-      !RANGE_BEFORE.test(plain.slice(Math.max(0, start - 4), start));
+      ((m[1] ?? m[2] ?? m[4]) !== undefined &&
+        !RANGE_BEFORE.test(plain.slice(Math.max(0, start - 4), start))) ||
+      m[6] !== undefined;
     if (GROUPED.test(num) && plain[start - 1] !== ",") {
       add(num, signed);
       if (dollar || plain[m.index - 1] === '"') continue;
@@ -203,8 +222,9 @@ export function buildAttachments(
       (n, a, i) => n + 60 + escapeAttr(names[i]).length + escapeAngles(a.note ?? "").length,
       0,
     );
-  const byHalf = Math.floor(numCtx * ATTACHMENT_CTX_FRACTION * 4);
-  const byWindow = Math.floor(numCtx * WINDOW_FRACTION * 4) - fixedChars - overhead;
+  const imageChars = imageContextChars(attachments.flatMap((a) => a.images));
+  const byHalf = Math.floor(numCtx * ATTACHMENT_CTX_FRACTION * 4) - imageChars;
+  const byWindow = Math.floor(numCtx * WINDOW_FRACTION * 4) - fixedChars - overhead - imageChars;
   const cap = Math.max(0, Math.min(byHalf, byWindow));
   const shares = fairShares(
     texts.map((t) => t.length),

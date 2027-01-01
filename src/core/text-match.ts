@@ -18,31 +18,16 @@ function trigrams(value: string): Set<string> {
   return out;
 }
 
-function jaccard(a: string, b: string): number {
-  const left = trigrams(a);
-  const right = trigrams(b);
-  let shared = 0;
-  for (const gram of left) if (right.has(gram)) shared += 1;
-  const union = left.size + right.size - shared;
-  return union === 0 ? 0 : shared / union;
-}
-
-/** exact 1 > prefix 0.9 > substring 0.75 > trigram Jaccard (>= 0.3) scaled to <= 0.7; else null. */
-export function matchScore(query: string, candidate: string): number | null {
-  if (query === "" || candidate === "") return null;
-  if (candidate === query) return 1;
-  if (candidate.startsWith(query)) return 0.9;
-  if (candidate.includes(query)) return 0.75;
-  const similarity = jaccard(query, candidate);
-  return similarity >= 0.3 ? Math.round(similarity * 0.7 * 1000) / 1000 : null;
-}
-
-/** `matchScore` with the trigram sets precomputed; the same score for the same inputs. */
-export function matchScorePrepared(
+/**
+ * exact 1 > prefix 0.9 > substring 0.75 > trigram Jaccard (>= 0.3) scaled to <= 0.7; else null.
+ * A caller that scores one text many times passes the precomputed `trigramSet`s; the score is the
+ * same either way.
+ */
+export function matchScore(
   query: string,
-  queryGrams: Set<string>,
   candidate: string,
-  candidateGrams: Set<string>,
+  queryGrams: Set<string> = trigrams(query),
+  candidateGrams: Set<string> = trigrams(candidate),
 ): number | null {
   if (query === "" || candidate === "") return null;
   if (candidate === query) return 1;

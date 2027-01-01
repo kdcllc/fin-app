@@ -3,6 +3,16 @@ import { matchImportPayees, statementNameKey } from "../../src/core";
 import { aliasUpsertStatement } from "../../src/core/repositories/payee-aliases";
 import { openTestDb, type TestDb } from "../support/test-db";
 
+describe("statementNameKey apostrophes", () => {
+  it("gives WENDY'S and WENDYS one key, straight or curly apostrophe", () => {
+    const plain = statementNameKey("WENDYS");
+    expect(plain).toBe("wendys");
+    expect(statementNameKey("WENDY'S")).toBe(plain);
+    expect(statementNameKey("Wendy\u2019s")).toBe(plain);
+    expect(statementNameKey("WENDY'S 0412")).toBe(plain);
+  });
+});
+
 describe("statementNameKey", () => {
   it("gives one key to the same store with different numbers", () => {
     const a = statementNameKey("ACME STORE 0412");
@@ -145,5 +155,18 @@ describe("payee aliases repository", () => {
     const found = await t.repos.payeeAliases.findByKeys(["acme store"]);
     expect(found).toHaveLength(1);
     expect(found[0].payee_id).not.toBe(old.id);
+  });
+});
+
+describe("alias keys stored under the old apostrophe rule", () => {
+  let t: TestDb;
+  beforeEach(() => (t = openTestDb()));
+  afterEach(() => t.close());
+
+  it("a stored alias keyed 'zelda s' still matches a ZELDA'S line", async () => {
+    const p = await t.repos.payees.insert({ name: "Zelda Diner Group" });
+    await t.repos.batch([aliasUpsertStatement("zelda s", { payee_id: p.id })]);
+    const [m] = await matchImportPayees(t.repos, ["ZELDA'S"]);
+    expect(m).toMatchObject({ kind: "remembered", payee_id: p.id });
   });
 });

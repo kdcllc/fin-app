@@ -394,16 +394,95 @@ describe("executeLedgerAction with a claim key", () => {
       account: "Main Checking",
       category: "Groceries",
     });
+    const conv = await t.repos.chat.createConversation("t", null);
+    const msg = await t.repos.chat.appendMessage({
+      conversationId: conv.id,
+      role: "assistant",
+      content: "a",
+    });
+    const tc = await t.repos.chat.appendToolCall({
+      messageId: msg.id,
+      toolName: "ledger_prepare_add_transaction",
+      args: {},
+      result: {},
+      ok: true,
+      transactionIds: [],
+      actionStatus: "pending",
+    });
+    await t.repos.chat.setToolCallAction(tc.id, "confirmed", null);
+    const key = `call-${tc.id}`;
     const [a, b] = await Promise.all([
-      executeLedgerAction(t.repos, d.action, "call-1"),
-      executeLedgerAction(t.repos, d.action, "call-1"),
+      executeLedgerAction(t.repos, d.action, key),
+      executeLedgerAction(t.repos, d.action, key),
     ]);
-    const c = await executeLedgerAction(t.repos, d.action, "call-1");
+    const c = await executeLedgerAction(t.repos, d.action, key);
     expect(a.ok).toBe(true);
     expect(b).toEqual(a);
     expect(c).toEqual(a);
     expect(await count("transactions")).toBe(1);
     expect(s.cat.id).toBeGreaterThan(0);
+  });
+});
+
+describe("executeLedgerAction against the stored action row", () => {
+  async function storedCall(): Promise<number> {
+    const c = await t.repos.chat.createConversation("t", null);
+    const m = await t.repos.chat.appendMessage({
+      conversationId: c.id,
+      role: "assistant",
+      content: "a",
+    });
+    const tc = await t.repos.chat.appendToolCall({
+      messageId: m.id,
+      toolName: "ledger_prepare_add_transaction",
+      args: {},
+      result: {},
+      ok: true,
+      transactionIds: [],
+      actionStatus: "pending",
+    });
+    return tc.id;
+  }
+  const payment = () =>
+    ok("add_transaction", {
+      kind: "payment",
+      payee: "Corner Store",
+      amount: 12.5,
+      account: "Main Checking",
+      category: "Groceries",
+    });
+
+  it("writes nothing on a second run after a reload (fresh in-memory claim)", async () => {
+    await seed();
+    const d = await payment();
+    const id = await storedCall();
+    await t.repos.chat.setToolCallAction(id, "confirmed", null);
+    const first = await executeLedgerAction(t.repos, d.action, `call-${id}`);
+    expect(first.ok).toBe(true);
+    await t.repos.chat.finalizeToolCallAction(id, "confirmed", "{}");
+    const reloaded = { ...t.repos };
+    const again = await executeLedgerAction(reloaded, d.action, `call-${id}`);
+    expect(again.ok).toBe(false);
+    expect(await count("transactions")).toBe(1);
+  });
+
+  it("refuses a keyed run whose stored row is missing", async () => {
+    await seed();
+    const d = await payment();
+    expect((await executeLedgerAction({ ...t.repos }, d.action, "call-424242")).ok).toBe(false);
+    expect(await count("transactions")).toBe(0);
+  });
+
+  it("refuses a finalized row and a row that is not confirmed", async () => {
+    await seed();
+    const d = await payment();
+    const pending = await storedCall();
+    expect((await executeLedgerAction({ ...t.repos }, d.action, `call-${pending}`)).ok).toBe(false);
+    const done = await storedCall();
+    await t.repos.chat.setToolCallAction(done, "confirmed", null);
+    await t.repos.chat.finalizeToolCallAction(done, "confirmed", "{}");
+    expect((await executeLedgerAction({ ...t.repos }, d.action, `call-${done}`)).ok).toBe(false);
+    expect(await count("transactions")).toBe(0);
   });
 });
 
@@ -426,6 +505,8 @@ describe("isLedgerWriteRequest", () => {
     "Can you enter the deposits from today",
     "I received $500 from Sample Corp",
     "Could you put $45 toward Example Phone?",
+    "Was charged $45 at Example Gas, add it",
+    "Did pay 30 at the pharmacy - log it",
   ])("is true for %s", (q) => expect(isLedgerWriteRequest(q, none)).toBe(true));
 
   it.each([
@@ -448,5 +529,88 @@ describe("isLedgerWriteRequest", () => {
       true,
     );
     expect(isLedgerWriteRequest("the checking one", after("sum_by"))).toBe(false);
+  });
+});
+
+describe("write intent: phrasings, read questions and clarifying questions", () => {
+  const none: never[] = [];
+  it.each([
+    "I need a savings account",
+    "I want to start a new brokerage account",
+    "We want an account for the trip fund",
+    "I need to open a credit card account",
+    "Starting a checking account for the business",
+  ])("is true for %s", (q) => expect(isLedgerWriteRequest(q, none)).toBe(true));
+
+  it.each([
+    "Did I pay the water bill in May?",
+    "Total payments to Acme Power this year?",
+    "Have I made a deposit from Sample Corp?",
+    "Total deposits last month",
+  ])("is false for the read question %s", (q) => expect(isLedgerWriteRequest(q, none)).toBe(false));
+
+  it("carries write intent from the request through a plain-text clarifying question", () => {
+    const history = [
+      { role: "user", content: "Add a payment to Corner Store" },
+      { role: "assistant", content: "Which account paid it?", toolCalls: [] },
+    ];
+    expect(isLedgerWriteRequest("the checking one", history)).toBe(true);
+  });
+
+  it("does not carry intent when the question followed a read request", () => {
+    const history = [
+      { role: "user", content: "What did I spend on groceries?" },
+      { role: "assistant", content: "Do you mean last month?", toolCalls: [] },
+    ];
+    expect(isLedgerWriteRequest("yes", history)).toBe(false);
+    const statement = [
+      { role: "user", content: "What did I spend on groceries?" },
+      { role: "assistant", content: "You spent 40 dollars.", toolCalls: [] },
+    ];
+    expect(isLedgerWriteRequest("ok", statement)).toBe(false);
+  });
+});
+
+describe("create_account subtype under a kind that takes none", () => {
+  it.each(["Income", "Expenses", "Equity"])(
+    "returns needs_input with the allowed lists under %s",
+    async (parent) => {
+      const before = await count("accounts");
+      const r = await prepare("create_account", { name: "Odd", parent, subtype: "savings" });
+      expect(r).toMatchObject({ ok: false, error: { code: "needs_input" } });
+      const text = JSON.stringify(r);
+      expect(text).toContain("asset: checking / bank, cash, savings");
+      expect(text).toContain("liability: credit card, loan");
+      expect(await count("accounts")).toBe(before);
+    },
+  );
+});
+
+describe("add_transaction for a new payee with no account", () => {
+  it("uses the only account on a one-account book", async () => {
+    const checking = await t.repos.accounts.insert({ name: "Main Checking", kind: "checking" });
+    const d = await ok("add_transaction", {
+      kind: "payment",
+      payee: "Brand New Vendor",
+      amount: 9.5,
+      new_payee: true,
+    });
+    expect(d.action).toMatchObject({
+      accountId: checking.id,
+      payee: { newName: "Brand New Vendor" },
+    });
+  });
+
+  it("asks which account on a two-account book", async () => {
+    await t.repos.accounts.insert({ name: "Main Checking", kind: "checking" });
+    await t.repos.accounts.insert({ name: "Rainy Savings", kind: "savings" });
+    const r = await prepare("add_transaction", {
+      kind: "payment",
+      payee: "Brand New Vendor",
+      amount: 9.5,
+      new_payee: true,
+    });
+    expect(r).toMatchObject({ ok: false, error: { code: "needs_input" } });
+    expect(JSON.stringify(r)).toContain("Main Checking");
   });
 });

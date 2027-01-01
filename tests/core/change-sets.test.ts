@@ -752,6 +752,22 @@ describe("stale detection and y lock", () => {
     expect((await snap(txMulti)).splits[0].memo).toBe("n");
   });
 
+  it("a memo edited elsewhere on a transaction that holds a reconciled split reports reconciled", async () => {
+    const set = await stageAccept([txMemo(txFood, "orig", "x")]);
+    await t.db.execute("UPDATE transactions SET memo = ? WHERE id = ?", [
+      "edited elsewhere",
+      txFood,
+    ]);
+    await setYSplit(txFood, 0);
+    const err = (await commitChangeSet(t.repos, set.id).catch(
+      (e: unknown) => e,
+    )) as StaleChangeError;
+    expect(err).toBeInstanceOf(StaleChangeError);
+    expect(err.itemIds).toEqual([set.items[0].id]);
+    expect(err.message).toMatch(/reconciled/);
+    expect(err.message).not.toMatch(/changed since/);
+  });
+
   it("guard mismatch on the split amount at the same index is stale", async () => {
     const set = await stageAccept([await mark(txFood, 0)]);
     await t.db.execute(
