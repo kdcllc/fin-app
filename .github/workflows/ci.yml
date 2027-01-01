@@ -197,7 +197,7 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Typecheck
+      - name: Typecheck (src and tests)
         run: npm run typecheck
 
       - name: Test (Vitest)

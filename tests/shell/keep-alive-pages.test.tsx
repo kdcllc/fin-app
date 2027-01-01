@@ -4,11 +4,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "../support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../../src/settings";
 import type { LedgerAccount, Repositories } from "../../src/core";
 import type { PageId } from "../../src/shell/pages";
+import { openTestDb, type TestDb } from "../support/test-db";
 
 const account = (id: number, name: string): LedgerAccount => ({
   id,
@@ -31,7 +33,7 @@ const reposStub = {
   statements: { listImports: vi.fn(async () => []) },
 } as unknown as Repositories;
 const dbStub = { marker: "db" };
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos: reposStub }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos: reposStub }));
 const checkForUpdateMock = vi.fn(
   async () => ({ status: "available", version: "9.9.9" }) as unknown,
 );
@@ -115,6 +117,7 @@ function baseSettings(): AppSettings {
   return {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };
@@ -193,30 +196,40 @@ describe("keep-alive Import and Ask pages", () => {
 
   it("drops kept-alive pages when the book (repos) changes", () => {
     const noop = async () => {};
-    const props = (repos: Repositories, pageId: PageId) =>
-      ({
-        pageId,
-        repos,
-        db: dbStub,
-        settings: baseSettings(),
-        appBusy: false,
-        onBusyChange: () => {},
-        onSettingsUpdate: noop,
-        onOpenRegister: () => {},
-        onReconcile: () => {},
-        onOpenProposals: () => {},
-        focusChangeSetId: null,
-      }) as unknown as React.ComponentProps<typeof KeepAlivePinnedPages>;
-    const view = render(<KeepAlivePinnedPages {...props(reposStub, "ask")} />);
-    expect(mounts.Ask).toBe(1);
-    view.rerender(<KeepAlivePinnedPages {...props(reposStub, "dashboard")} />);
-    expect(document.querySelector("[hidden] h1")?.textContent).toBe("Ask");
-    expect(mounts.Ask).toBe(1);
-    const otherRepos = { ...reposStub } as Repositories;
-    view.rerender(<KeepAlivePinnedPages {...props(otherRepos, "dashboard")} />);
-    expect(document.querySelector("[hidden] h1")).toBeNull();
-    view.rerender(<KeepAlivePinnedPages {...props(otherRepos, "ask")} />);
-    expect(mounts.Ask).toBe(2);
+    // Two real, separate books: a new repos object is what a book switch hands the pinned pages.
+    const book = openTestDb();
+    const otherBook = openTestDb();
+    const props = (
+      books: TestDb,
+      pageId: PageId,
+    ): React.ComponentProps<typeof KeepAlivePinnedPages> => ({
+      pageId,
+      repos: books.repos,
+      db: books.db,
+      settings: baseSettings(),
+      appBusy: false,
+      onBusyChange: () => {},
+      onSettingsUpdate: noop,
+      onOpenRegister: () => {},
+      onReconcile: () => {},
+      onOpenProposals: () => {},
+      focusChangeSetId: null,
+    });
+    try {
+      const view = render(<KeepAlivePinnedPages {...props(book, "ask")} />);
+      expect(mounts.Ask).toBe(1);
+      view.rerender(<KeepAlivePinnedPages {...props(book, "dashboard")} />);
+      expect(document.querySelector("[hidden] h1")?.textContent).toBe("Ask");
+      expect(mounts.Ask).toBe(1);
+      view.rerender(<KeepAlivePinnedPages {...props(otherBook, "dashboard")} />);
+      expect(document.querySelector("[hidden] h1")).toBeNull();
+      view.rerender(<KeepAlivePinnedPages {...props(otherBook, "ask")} />);
+      expect(mounts.Ask).toBe(2);
+    } finally {
+      cleanup();
+      book.close();
+      otherBook.close();
+    }
   });
 
   it("does not keep other pages alive: Dashboard remounts", async () => {

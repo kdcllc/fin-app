@@ -4,7 +4,6 @@
  * giver, over-balance), the "donation" credit-note label and the Out-of-pocket costs dialog.
  * Every name, date and amount here is invented.
  */
-import React from "react";
 import { displayDate } from "../src/modules/business/display-date";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";

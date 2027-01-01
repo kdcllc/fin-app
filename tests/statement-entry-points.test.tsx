@@ -8,7 +8,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Account } from "./support/test-db";
+import type { LedgerAccount as Account } from "../src/core";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
@@ -131,7 +131,7 @@ beforeEach(async () => {
     name: "Checking Zed",
     type: "ASSET",
     subtype: "bank",
-    parent_id: root.id,
+    parent_id: root!.id,
   });
   dialog.open.mockReset();
   lib.storeStatementFile.mockReset();
@@ -290,7 +290,7 @@ describe("Dashboard Statements card accounts", () => {
     const misc = await t.repos.ledger.insertAccount({
       name: "Misc Spending",
       type: "EXPENSE",
-      parent_id: expenseRoot.id,
+      parent_id: expenseRoot!.id,
     });
     await addFile(checking.id, "2026-05", "may.pdf", "b");
     await addFile(misc.id, "2026-05", "odd.pdf", "c");

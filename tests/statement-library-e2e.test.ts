@@ -96,7 +96,7 @@ beforeEach(async () => {
       name: "Example Checking",
       type: "ASSET",
       subtype: "bank",
-      parent_id: root.id,
+      parent_id: root!.id,
     })
   ).id;
 });
@@ -170,7 +170,7 @@ describe("store -> index -> search_statements -> citation", () => {
         name: "Second Savings",
         type: "ASSET",
         subtype: "savings",
-        parent_id: root.id,
+        parent_id: root!.id,
       })
     ).id;
     // The same rent page, stored under another account.

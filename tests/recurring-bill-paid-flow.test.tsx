@@ -50,7 +50,7 @@ describe("recording a payment for a recurring bill", () => {
       due_day: opts.dueDay ?? 5,
       expected_amount_cents: 8000,
     });
-    if (opts.archived) await t.repos.payees.update(power.id, { archived: true });
+    if (opts.archived) await t.repos.payees.archive(power.id);
     return { bank, power, bill };
   }
 

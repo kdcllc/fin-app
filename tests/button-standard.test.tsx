@@ -4,7 +4,7 @@
  * single primary action, and the stylesheet keeps the danger hover and a neutral toolbar button.
  * All data is invented; databases are temp better-sqlite3 books.
  */
-import React, { useState } from "react";
+import { useState } from "react";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -124,7 +124,7 @@ const variantOf = (el: HTMLElement): string | null =>
   /ui-button--(primary|secondary|ghost|danger)\b/.exec(el.className)?.[1] ?? null;
 const hasIcon = (el: HTMLElement): boolean => el.querySelector("svg") !== null;
 const btn = (name: string | RegExp, scope: HTMLElement | typeof screen = screen): HTMLElement =>
-  scope.getByRole("button", { name });
+  (scope instanceof HTMLElement ? within(scope) : scope).getByRole("button", { name });
 
 let t: TestDb;
 let repos: Repositories;
@@ -213,6 +213,7 @@ describe("business page buttons", () => {
         onBack={vi.fn()}
         onEdit={vi.fn()}
         onOpenPage={vi.fn()}
+        onDeleted={vi.fn()}
       />,
     );
     await screen.findByRole("region", { name: "Estimate detail" });

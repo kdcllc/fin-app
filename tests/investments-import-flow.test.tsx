@@ -4,25 +4,14 @@
  * detection, the review screen, commit and the Portfolio page. Files and books are invented
  * (FAKE ids, made-up names and amounts); file reads, the GnuCash reader and the dialog are mocked.
  */
-import BetterSqlite3 from "better-sqlite3";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import {
-  createBrokerageAccount,
-  holdings,
-  type GnucashBook,
-  type GnucashBookAccount,
-  type GnucashBookSplit,
-  type GnucashBookTransaction,
-  type ImportFileSniff,
-} from "../src/core";
+import { createBrokerageAccount, holdings, type ImportFileSniff } from "../src/core";
 import { sniffImportFile } from "../src/import-sniff";
 import { investmentsImporter } from "../src/modules/investments/importer";
 import { PortfolioPage } from "../src/modules/investments/PortfolioPage";
+import { readInvestmentsBook } from "./support/gnucash-investments-golden";
 import { openTestDb, type TestDb } from "./support/test-db";
 
 const h = vi.hoisted(() => ({
@@ -61,126 +50,6 @@ vi.mock("../src/pages/statements/StatementImportHistory", () => ({
 
 import { ImportHubPage } from "../src/pages/import-hub/ImportHubPage";
 
-const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures");
-const FIXTURE = resolve(FIXTURES, "gnucash/investments-book.sql");
-
-/** Mirrors `read_book_sqlite` for the fields the investment import uses. */
-function readFixtureBook(): GnucashBook {
-  const db = new BetterSqlite3(":memory:");
-  db.exec(readFileSync(FIXTURE, "utf8"));
-  const rows = db
-    .prepare(
-      `SELECT a.guid, a.name, a.account_type, a.parent_guid, COALESCE(a.placeholder, 0) AS placeholder,
-              COALESCE(a.hidden, 0) AS hidden, COALESCE(a.description, '') AS description,
-              COALESCE(c.namespace, '') AS ns, COALESCE(c.mnemonic, '') AS mnemonic,
-              COALESCE(a.commodity_scu, 0) AS scu, c.cusip AS cusip, COALESCE(c.fullname, '') AS fullname
-       FROM accounts a LEFT JOIN commodities c ON c.guid = a.commodity_guid
-       WHERE a.name <> 'Template Root'`,
-    )
-    .all() as Record<string, string | number | null>[];
-  const nameOf = new Map(rows.map((r) => [r.guid as string, r.name as string]));
-  const parentOf = new Map(rows.map((r) => [r.guid as string, r.parent_guid as string | null]));
-  const typeOf = new Map(rows.map((r) => [r.guid as string, r.account_type as string]));
-  const pathOf = (guid: string): string => {
-    const parts: string[] = [];
-    let cur: string | null = guid;
-    while (cur !== null && nameOf.has(cur) && typeOf.get(cur) !== "ROOT") {
-      parts.push(nameOf.get(cur) as string);
-      cur = parentOf.get(cur) ?? null;
-    }
-    return parts.reverse().join(":");
-  };
-  const accounts: GnucashBookAccount[] = rows.map((r) => {
-    const currency = r.ns === "CURRENCY";
-    return {
-      guid: r.guid as string,
-      name: r.name as string,
-      account_type: r.account_type as string,
-      parent_guid: r.parent_guid as string | null,
-      placeholder: r.placeholder === 1,
-      hidden: r.hidden === 1,
-      description: r.description as string,
-      commodity_namespace: r.ns as string,
-      commodity_mnemonic: r.mnemonic as string,
-      commodity_fraction: r.scu as number,
-      full_path: pathOf(r.guid as string),
-      commodity_cusip: currency ? null : (r.cusip as string | null),
-      commodity_fullname: currency ? "" : (r.fullname as string),
-    };
-  });
-  const txnRows = db
-    .prepare(
-      `SELECT t.guid, substr(t.post_date, 1, 10) AS d, t.num, t.description, c.mnemonic AS cur
-       FROM transactions t JOIN commodities c ON c.guid = t.currency_guid ORDER BY d, t.guid`,
-    )
-    .all() as { guid: string; d: string; num: string; description: string; cur: string }[];
-  const splitStmt = db.prepare(
-    `SELECT guid, account_guid, memo, action, reconcile_state, value_num, value_denom,
-            quantity_num, quantity_denom FROM splits WHERE tx_guid = ? ORDER BY guid`,
-  );
-  const transactions: GnucashBookTransaction[] = txnRows.map((t) => ({
-    txn_guid: t.guid,
-    post_date: t.d,
-    num: t.num,
-    description: t.description,
-    currency_mnemonic: t.cur,
-    splits: (
-      splitStmt.all(t.guid) as {
-        guid: string;
-        account_guid: string;
-        memo: string;
-        action: string;
-        reconcile_state: string;
-        value_num: number;
-        value_denom: number;
-        quantity_num: number;
-        quantity_denom: number;
-      }[]
-    ).map<GnucashBookSplit>((s) => ({
-      split_guid: s.guid,
-      account_guid: s.account_guid,
-      memo: s.memo,
-      action: s.action,
-      value_cents: (s.value_num * 100) / s.value_denom,
-      reconcile_state: s.reconcile_state,
-      quantity_num: s.quantity_num,
-      quantity_denom: s.quantity_denom,
-    })),
-  }));
-  const prices = (
-    db
-      .prepare(
-        `SELECT c.mnemonic AS commodity, cur.mnemonic AS currency, substr(p.date, 1, 10) AS date,
-                p.value_num, p.value_denom, COALESCE(p.source, '') AS source
-         FROM prices p JOIN commodities c ON c.guid = p.commodity_guid
-         JOIN commodities cur ON cur.guid = p.currency_guid ORDER BY p.date, c.mnemonic`,
-      )
-      .all() as {
-      commodity: string;
-      currency: string;
-      date: string;
-      value_num: number;
-      value_denom: number;
-      source: string;
-    }[]
-  ).map((p) => ({ ...p }));
-  db.close();
-  return {
-    format: "sqlite",
-    root_guid: "a0000000000000000000000000000000",
-    accounts,
-    transactions,
-    skipped: [],
-    counts: {
-      accounts: accounts.length,
-      transactions: transactions.length,
-      prices: prices.length,
-      scheduled_transactions: 0,
-      budgets: 0,
-    },
-    prices,
-  };
-}
 // ---------------------------------------------------------------------------
 // Invented sample files
 // ---------------------------------------------------------------------------
@@ -599,9 +468,46 @@ describe("investments import flows", () => {
     spy.mockRestore();
   });
 
+  it("E21: a write that fails in the middle of the commit rolls back everything, including the new security", async () => {
+    put("/samples/statement.ofx", OFX_TWO_ROWS);
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const count = async (table: string) =>
+      (await t.db.select<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))[0].n;
+    const before = {
+      commodities: await count("commodities"),
+      transactions: await count("transactions"),
+      splits: await count("splits"),
+      lots: await count("lots"),
+    };
+
+    const { user } = await openHub("/samples/statement.ofx");
+    await chooseAccount(user, "Sample Brokerage");
+    await waitFor(() => expect(importButton().disabled).toBe(false));
+    // Precondition: the import creates a new security first, then writes lines, so the failure
+    // below lands after earlier writes of the same commit.
+    expect(screen.getByLabelText(/^Name of IWID/)).toBeTruthy();
+
+    // The real engine and the real transaction run; only the lot insert (a later write) fails.
+    await t.db.execute(
+      `CREATE TRIGGER invented_mid_commit_failure BEFORE INSERT ON lots
+       BEGIN SELECT RAISE(ABORT, 'Invented mid-commit failure'); END`,
+    );
+    await user.click(importButton());
+    expect(await screen.findByText(/Invented mid-commit failure/)).toBeTruthy();
+    expect(screen.queryByText("Investments imported")).toBeNull();
+
+    expect({
+      commodities: await count("commodities"),
+      transactions: await count("transactions"),
+      splits: await count("splits"),
+      lots: await count("lots"),
+    }).toEqual(before);
+    await t.db.execute("DROP TRIGGER invented_mid_commit_failure");
+  });
+
   describe("(f) GnuCash investments", () => {
     it("Not right? -> Investments: parent picked, counter account resolved, then holdings, prices and the transfer are written", async () => {
-      h.book.current = readFixtureBook();
+      h.book.current = readInvestmentsBook();
       put("/samples/book.gnucash", "SQLite format 3\0invented");
       await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
       const asset = (await t.repos.ledger.listAccounts()).find(
@@ -637,7 +543,7 @@ describe("investments import flows", () => {
     });
 
     it("with two brokerage parents a picker chooses which one is staged", async () => {
-      const book = readFixtureBook();
+      const book = readInvestmentsBook();
       const brokerage = book.accounts.find((a) => a.name === "Brokerage")!;
       const bolt = book.accounts.find((a) => a.name === "BOLT")!;
       book.accounts.push(

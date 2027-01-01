@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
@@ -49,9 +50,9 @@ let repos: Repositories;
 let aiSettings: AiSettings;
 let persistedSettings: AppSettings;
 const dbStub = { marker: "db" };
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos }));
 
-vi.mock("../src/book", () => ({ openBook: () => openBookMock() }));
+vi.mock("../src/book", () => ({ openBook: (path: string) => openBookMock(path) }));
 vi.mock("../src/backup", () => ({ runScheduledBackupIfDue: async () => ({ status: "skipped" }) }));
 vi.mock("../src/updater", () => ({ checkForUpdate: async () => ({ status: "none" }) }));
 vi.mock("../src/settings", () => ({

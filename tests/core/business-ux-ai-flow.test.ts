@@ -154,7 +154,7 @@ describe("business UX + AI flow", () => {
       default_rate: 100,
     });
     expect(p.action.kind).toBe("create_customer");
-    expect(await t.repos.businesses.listCustomers(biz.id)).toHaveLength(0);
+    expect(await t.repos.businesses.listCustomers(biz.id, true)).toHaveLength(0);
 
     const out = await okOutcome(p);
     const customer = (await getCustomer(t.repos, out.customerId as number))!;

@@ -34,7 +34,7 @@ beforeEach(async () => {
         name,
         type: "ASSET",
         subtype: "bank",
-        parent_id: root.id,
+        parent_id: root!.id,
       })
     ).id;
   acctA = await mk("Alpha Checking");
@@ -148,7 +148,7 @@ describe("search_statements embed failure", () => {
         name: "Gamma Checking",
         type: "ASSET",
         subtype: "bank",
-        parent_id: root.id,
+        parent_id: root!.id,
       })
     ).id;
     const id = (

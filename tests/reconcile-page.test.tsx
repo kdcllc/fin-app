@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -24,7 +24,7 @@ import { openTestDb, type TestDb } from "./support/test-db";
 let t: TestDb;
 let checking: LedgerAccount;
 let card: LedgerAccount;
-let onClose: ReturnType<typeof vi.fn>;
+let onClose: Mock<ComponentProps<typeof ReconcilePage>["onClose"]>;
 
 async function sys(role: "root_asset" | "root_liability" | "root_expense" | "opening_balances") {
   const account = await t.repos.ledger.getSystemAccount(role);

@@ -1,145 +1,17 @@
 /**
- * GnuCash investments as staged files (goal investments-import, task 04). The book is read from
- * the invented `investments-book.sql` fixture into a `GnucashBook` the way the Rust reader does
- * (the Rust tests prove the SQLite and XML readers return the same book); every value is invented.
+ * GnuCash investments as staged files (goal investments-import, task 04). The book is the Rust
+ * reader's own output for the invented `investments-book.sql` fixture, stored as
+ * `investments-book-output.json` (E14); every value is invented.
  */
-import BetterSqlite3 from "better-sqlite3";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   contentHash,
   gnucashInvestmentFiles,
   type GnucashBook,
-  type GnucashBookAccount,
-  type GnucashBookSplit,
-  type GnucashBookTransaction,
   type StagedInvestmentLine,
 } from "../../src/core";
 
-const FIXTURE = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../fixtures/gnucash/investments-book.sql",
-);
-
-/** Mirrors `read_book_sqlite` for the fields the investment import uses. */
-function readFixtureBook(): GnucashBook {
-  const db = new BetterSqlite3(":memory:");
-  db.exec(readFileSync(FIXTURE, "utf8"));
-  const rows = db
-    .prepare(
-      `SELECT a.guid, a.name, a.account_type, a.parent_guid, COALESCE(a.placeholder, 0) AS placeholder,
-              COALESCE(a.hidden, 0) AS hidden, COALESCE(a.description, '') AS description,
-              COALESCE(c.namespace, '') AS ns, COALESCE(c.mnemonic, '') AS mnemonic,
-              COALESCE(a.commodity_scu, 0) AS scu, c.cusip AS cusip, COALESCE(c.fullname, '') AS fullname
-       FROM accounts a LEFT JOIN commodities c ON c.guid = a.commodity_guid
-       WHERE a.name <> 'Template Root'`,
-    )
-    .all() as Record<string, string | number | null>[];
-  const nameOf = new Map(rows.map((r) => [r.guid as string, r.name as string]));
-  const parentOf = new Map(rows.map((r) => [r.guid as string, r.parent_guid as string | null]));
-  const typeOf = new Map(rows.map((r) => [r.guid as string, r.account_type as string]));
-  const pathOf = (guid: string): string => {
-    const parts: string[] = [];
-    let cur: string | null = guid;
-    while (cur !== null && nameOf.has(cur) && typeOf.get(cur) !== "ROOT") {
-      parts.push(nameOf.get(cur) as string);
-      cur = parentOf.get(cur) ?? null;
-    }
-    return parts.reverse().join(":");
-  };
-  const accounts: GnucashBookAccount[] = rows.map((r) => {
-    const currency = r.ns === "CURRENCY";
-    return {
-      guid: r.guid as string,
-      name: r.name as string,
-      account_type: r.account_type as string,
-      parent_guid: r.parent_guid as string | null,
-      placeholder: r.placeholder === 1,
-      hidden: r.hidden === 1,
-      description: r.description as string,
-      commodity_namespace: r.ns as string,
-      commodity_mnemonic: r.mnemonic as string,
-      commodity_fraction: r.scu as number,
-      full_path: pathOf(r.guid as string),
-      commodity_cusip: currency ? null : (r.cusip as string | null),
-      commodity_fullname: currency ? "" : (r.fullname as string),
-    };
-  });
-  const txnRows = db
-    .prepare(
-      `SELECT t.guid, substr(t.post_date, 1, 10) AS d, t.num, t.description, c.mnemonic AS cur
-       FROM transactions t JOIN commodities c ON c.guid = t.currency_guid ORDER BY d, t.guid`,
-    )
-    .all() as { guid: string; d: string; num: string; description: string; cur: string }[];
-  const splitStmt = db.prepare(
-    `SELECT guid, account_guid, memo, action, reconcile_state, value_num, value_denom,
-            quantity_num, quantity_denom FROM splits WHERE tx_guid = ? ORDER BY guid`,
-  );
-  const transactions: GnucashBookTransaction[] = txnRows.map((t) => ({
-    txn_guid: t.guid,
-    post_date: t.d,
-    num: t.num,
-    description: t.description,
-    currency_mnemonic: t.cur,
-    splits: (
-      splitStmt.all(t.guid) as {
-        guid: string;
-        account_guid: string;
-        memo: string;
-        action: string;
-        reconcile_state: string;
-        value_num: number;
-        value_denom: number;
-        quantity_num: number;
-        quantity_denom: number;
-      }[]
-    ).map<GnucashBookSplit>((s) => ({
-      split_guid: s.guid,
-      account_guid: s.account_guid,
-      memo: s.memo,
-      action: s.action,
-      value_cents: (s.value_num * 100) / s.value_denom,
-      reconcile_state: s.reconcile_state,
-      quantity_num: s.quantity_num,
-      quantity_denom: s.quantity_denom,
-    })),
-  }));
-  const prices = (
-    db
-      .prepare(
-        `SELECT c.mnemonic AS commodity, cur.mnemonic AS currency, substr(p.date, 1, 10) AS date,
-                p.value_num, p.value_denom, COALESCE(p.source, '') AS source
-         FROM prices p JOIN commodities c ON c.guid = p.commodity_guid
-         JOIN commodities cur ON cur.guid = p.currency_guid ORDER BY p.date, c.mnemonic`,
-      )
-      .all() as {
-      commodity: string;
-      currency: string;
-      date: string;
-      value_num: number;
-      value_denom: number;
-      source: string;
-    }[]
-  ).map((p) => ({ ...p }));
-  db.close();
-  return {
-    format: "sqlite",
-    root_guid: "a0000000000000000000000000000000",
-    accounts,
-    transactions,
-    skipped: [],
-    counts: {
-      accounts: accounts.length,
-      transactions: transactions.length,
-      prices: prices.length,
-      scheduled_transactions: 0,
-      budgets: 0,
-    },
-    prices,
-  };
-}
+import { readInvestmentsBook } from "../support/gnucash-investments-golden";
 
 const F = (n: number): string => `f${n.toString(16).padStart(31, "0")}`;
 const SH = 1_000_000;
@@ -151,7 +23,7 @@ function only(book: GnucashBook) {
 }
 
 describe("gnucashInvestmentFiles on the invented book", () => {
-  const book = readFixtureBook();
+  const book = readInvestmentsBook();
 
   it("stages one gnucash file per brokerage parent, hinted by the parent's full path", () => {
     const file = only(book);
@@ -322,7 +194,7 @@ describe("gnucashInvestmentFiles on the invented book", () => {
 
 describe("gnucashInvestmentFiles edge cases", () => {
   function mutate(edit: (b: GnucashBook) => void): GnucashBook {
-    const b = readFixtureBook();
+    const b = readInvestmentsBook();
     edit(b);
     return b;
   }

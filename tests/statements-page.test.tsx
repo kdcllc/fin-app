@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import React from "react";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { postTransaction, type CsvMapping, type LedgerAccount } from "../src/core";
+import { ToastRegion } from "../src/components";
 import { StatementsPage } from "../src/pages/StatementsPage";
 import { openTestDb, type TestDb } from "./support/test-db";
 
@@ -22,8 +22,8 @@ const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures/stat
 let t: TestDb;
 let checking: LedgerAccount;
 let card: LedgerAccount;
-let onBusyChange: ReturnType<typeof vi.fn>;
-let onReconcile: ReturnType<typeof vi.fn>;
+let onBusyChange: Mock<(busy: boolean) => void>;
+let onReconcile: Mock<(accountId: number) => void>;
 let nextPath: string | null;
 
 async function sys(role: "root_asset" | "root_liability" | "root_expense") {
@@ -146,7 +146,9 @@ afterEach(() => {
 
 const archiveSpy = vi.hoisted(() => vi.fn());
 vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveSpy }));
-const registerSpy = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const registerSpy = vi.hoisted(() =>
+  vi.fn<(input: Record<string, unknown>) => Promise<void>>(() => Promise.resolve()),
+);
 const labelSpy = vi.hoisted(() =>
   vi.fn(async (_repos: unknown, _accountId: number, name: string) => name.trim() || "Unassigned"),
 );
@@ -1420,11 +1422,13 @@ ${rows.join("\n")}
     function renderText(text: string) {
       nextPath = "/invented/may.ofx";
       render(
-        <StatementsPage
-          repos={t.repos}
-          pickStatementPath={async () => nextPath}
-          readFile={async () => new TextEncoder().encode(text)}
-        />,
+        <ToastRegion>
+          <StatementsPage
+            repos={t.repos}
+            pickStatementPath={async () => nextPath}
+            readFile={async () => new TextEncoder().encode(text)}
+          />
+        </ToastRegion>,
       );
     }
     async function openIn(user: ReturnType<typeof userEvent.setup>, account: string) {
@@ -1744,10 +1748,12 @@ ${rows.join("\n")}
       expect(screen.queryByRole("alert")).toBeNull();
       failing.mockRestore();
       await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
-      const toast = (await screen.findByText(/^Imported 1, linked 0/)).closest(".ui-toast");
+      const toast = (await screen.findByText(/^Imported 1, linked 0/)).closest(
+        ".ui-toast-region .ui-toast",
+      );
       expect(toast).not.toBeNull();
       const archived = await screen.findByText("Archived to /archive/statements/file");
-      expect(archived.closest(".ui-toast")).not.toBeNull();
+      expect(archived.closest(".ui-toast-region .ui-toast")).not.toBeNull();
       await user.click(within(toast as HTMLElement).getByRole("button", { name: "Dismiss" }));
       expect(screen.queryByText(/^Imported 1, linked 0/)).toBeNull();
     });

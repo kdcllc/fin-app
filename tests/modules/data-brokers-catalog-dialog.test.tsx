@@ -6,7 +6,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Broker, CatalogChange, CatalogRefreshPlan } from "../../src/core";
+import type { CatalogChange, CatalogRefreshPlan } from "../../src/core";
+import type { Broker } from "../../src/core/privacy/data-broker-types";
 import { CatalogRefreshDialog } from "../../src/modules/data-brokers/CatalogRefreshDialog";
 
 const STATES = ["CA", "OR", "TX"] as const;

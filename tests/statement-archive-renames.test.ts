@@ -62,7 +62,7 @@ beforeEach(async () => {
     name: "Checking Q",
     type: "ASSET",
     subtype: "bank",
-    parent_id: root.id,
+    parent_id: root!.id,
   });
   accountId = acct.id;
 });

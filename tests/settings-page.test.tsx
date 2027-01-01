@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
@@ -14,7 +15,7 @@ const checkForUpdateMock = vi.fn();
 const downloadAndInstallMock = vi.fn();
 const getAppVersionMock = vi.fn(async () => "0.1.1");
 const relaunchMock = vi.fn<() => Promise<RelaunchResult>>(async () => ({ status: "ok" }));
-const revealItemInDirMock = vi.fn(async () => {});
+const revealItemInDirMock = mockTaking<[string]>()(async () => {});
 
 vi.mock("../src/backup", () => ({
   backupNow: (retention: number) => backupNowMock(retention),

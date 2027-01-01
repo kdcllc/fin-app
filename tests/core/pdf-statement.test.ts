@@ -980,12 +980,14 @@ describe("layout and fallbacks", () => {
     const out = parsePdfText(d, {});
     expect(out.status).toBe("unknown_layout");
     expect(out.statement).toBeNull();
+    if (out.status === "ok") throw new Error("expected a failed outcome");
     expect(out.message).toMatch(/header/);
   });
 
   it("returns no_text_layer when the document has none", () => {
     const out = parsePdfText(doc([page(0, [])], false), {});
     expect(out.status).toBe("no_text_layer");
+    if (out.status === "ok") throw new Error("expected a failed outcome");
     expect(out.message).toMatch(/OCR/);
   });
 

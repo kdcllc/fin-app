@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -225,11 +224,11 @@ function createMockRepos(): Repositories {
     ledger: { listAccounts: async () => [] } as unknown as Repositories["ledger"],
     recurringBills: {} as Repositories["recurringBills"],
     async withTransaction<T>(work: (txRepos: Repositories) => Promise<T>): Promise<T> {
-      return work(repos as Repositories);
+      return work(repos as unknown as Repositories);
     },
   };
 
-  return repos as Repositories;
+  return repos as unknown as Repositories;
 }
 
 function inTable() {

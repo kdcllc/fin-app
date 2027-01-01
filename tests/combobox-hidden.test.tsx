@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** An open Combobox list never stays drawn after its field loses focus or its page is hidden. */
-import React, { useState } from "react";
+import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Combobox } from "../src/components/Combobox";

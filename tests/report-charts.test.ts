@@ -60,14 +60,15 @@ describe("buildChartOption", () => {
 
   it("formats tooltip values as dollar strings", () => {
     const option = buildChartOption(SAMPLE_ROWS, { dimension: "payee", grain: "all" }, "light");
-    const formatter = option.tooltip?.valueFormatter as (value: number) => string;
+    const formatter = (option.tooltip as { valueFormatter: (value: number) => string })
+      .valueFormatter;
     expect(formatter(12_345)).toBe("$123.45");
   });
 
   it.each([
-    { dimension: "payee", grain: "all" as const },
-    { dimension: "total", grain: "month" as const },
-    { dimension: "total", grain: "year" as const },
+    { dimension: "payee" as const, grain: "all" as const },
+    { dimension: "total" as const, grain: "month" as const },
+    { dimension: "total" as const, grain: "year" as const },
   ])("formats y-axis labels as dollar strings for $dimension/$grain", ({ dimension, grain }) => {
     const option = buildChartOption(SAMPLE_ROWS, { dimension, grain }, "light");
     const yAxis = option.yAxis as { axisLabel: { formatter: (value: number) => string } };

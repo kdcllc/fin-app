@@ -4,7 +4,7 @@
  * real temp book (better-sqlite3 with the production migrations). A small host
  * component wires the pages' `onReconcile` / `onClose` callbacks exactly like App.tsx.
  */
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   cleanup,

@@ -34,7 +34,7 @@ let cust: Customer;
 beforeEach(async () => {
   t = openTestDb({ newBook: true, modules: ["business"] });
   repos = t.repos;
-  biz = await createBusiness(repos, { name: "Acme", next_seq: 1 });
+  biz = await createBusiness(repos, { name: "Acme" });
   cust = await createCustomer(repos, {
     business_id: biz.id,
     name: "Globex",
@@ -81,7 +81,7 @@ const FIXTURES: Record<BusinessActionKind, () => Promise<void>> = {
     expect(o.message).toBe("Created customer Initech");
     const rows = await t.db.select<{ external_id: string }>(
       "SELECT external_id FROM customers WHERE id = ?",
-      [o.customerId],
+      [o.customerId ?? null],
     );
     expect(rows[0].external_id).toBe("INI");
   },

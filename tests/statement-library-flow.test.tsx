@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -81,7 +80,7 @@ beforeEach(async () => {
     name: "Example Checking",
     type: "ASSET",
     subtype: "bank",
-    parent_id: root.id,
+    parent_id: root!.id,
   });
 });
 afterEach(() => {

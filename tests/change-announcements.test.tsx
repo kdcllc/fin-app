@@ -5,7 +5,7 @@
  * provider that counts the version it hands out. Module mocks (the import archive) live here.
  * Every name, date and amount is invented.
  */
-import React, { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

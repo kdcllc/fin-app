@@ -821,6 +821,7 @@ function priceRow(over: Partial<Price>): Price {
     price: 1,
     source: "tiingo",
     fetched_at: null,
+    dealer: null,
     ...over,
   };
 }

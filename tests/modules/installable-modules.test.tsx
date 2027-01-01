@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { mockTaking } from "../support/typed-mock";
+import {
+  cleanup,
+  configure,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../../src/settings";
 import type { Database } from "../../src/core";
@@ -19,13 +27,20 @@ import {
 import { useInstalledModules } from "../../src/modules/use-installed-modules";
 import { openTestDb, type TestDb } from "../support/test-db";
 
+// Diagnosis of the old "flaky under full-suite load" report (follow-ups D15/D19): nearly every
+// test mounts the whole App (1.3 s to 3.3 s alone), which overran the 5 s test limit and the
+// 1 s findBy/waitFor default on a loaded runner. There is no order or shared-state dependence
+// (each test opens its own book), so the fix is explicit limits here, not a retry.
+vi.setConfig({ testTimeout: 30_000 });
+configure({ asyncUtilTimeout: 10_000 });
+
 let t: TestDb;
 let persistedSettings: AppSettings;
-const openBookMock = vi.fn(async () => ({ db: t.db as Database, repos: t.repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: t.db as Database, repos: t.repos }));
 
 vi.mock("../../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
-  openBook: () => openBookMock(),
+  openBook: (path: string) => openBookMock(path),
 }));
 vi.mock("../../src/backup", () => ({
   backupNow: vi.fn(),
@@ -159,6 +174,7 @@ beforeEach(() => {
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };
@@ -327,10 +343,7 @@ describe.each(MODULES)("gating of $id in the app shell", (m) => {
   });
 });
 
-// TODO(follow-ups D15): this file was named flaky under full-suite load (C16) but never failed in
-// 3 full runs, 3 loaded runs or a repeat run, so the cause is unknown. Each describe retries twice
-// until a cause is found; the retry is scoped to this file only.
-describe("registry contributions follow the installed state of the real book", { retry: 2 }, () => {
+describe("registry contributions follow the installed state of the real book", () => {
   async function installedIds(setup: Setup): Promise<ReadonlySet<string>> {
     await choose(setup);
     const { result } = renderHook(() => useInstalledModules(t.repos));
@@ -411,36 +424,32 @@ describe("registry contributions follow the installed state of the real book", {
   });
 });
 
-describe(
-  "Bills and Receipts are always present and not on the Modules screen",
-  { retry: 2 },
-  () => {
-    it("shows Insurance and no Bills or Receipts row with every installable module removed", async () => {
-      await choose(ALL_OFF);
-      const user = await renderApp();
-      await settled([]);
-      expect(within(nav()).getByRole("button", { name: "Insurance" }).textContent).toContain(
-        "Insurance",
-      );
-      expect(within(nav()).getByRole("button", { name: "Bills Grid" }).textContent).toContain(
-        "Bills Grid",
-      );
-      expect((await paletteOptions(user)).some((o) => o.includes("Insurance"))).toBe(true);
+describe("Bills and Receipts are always present and not on the Modules screen", () => {
+  it("shows Insurance and no Bills or Receipts row with every installable module removed", async () => {
+    await choose(ALL_OFF);
+    const user = await renderApp();
+    await settled([]);
+    expect(within(nav()).getByRole("button", { name: "Insurance" }).textContent).toContain(
+      "Insurance",
+    );
+    expect(within(nav()).getByRole("button", { name: "Bills Grid" }).textContent).toContain(
+      "Bills Grid",
+    );
+    expect((await paletteOptions(user)).some((o) => o.includes("Insurance"))).toBe(true);
 
-      await settingsTabs(user);
-      await user.click(screen.getByRole("tab", { name: "Modules" }));
-      await waitFor(() =>
-        expect(
-          [...document.querySelectorAll<HTMLElement>("[data-module]")].map((r) => r.dataset.module),
-        ).toEqual(["business", "investments", "data-brokers"]),
-      );
-      expect(document.querySelector('[data-module="bills"]')).toBeNull();
-      expect(document.querySelector('[data-module="receipts"]')).toBeNull();
-    });
-  },
-);
+    await settingsTabs(user);
+    await user.click(screen.getByRole("tab", { name: "Modules" }));
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll<HTMLElement>("[data-module]")].map((r) => r.dataset.module),
+      ).toEqual(["business", "investments", "data-brokers"]),
+    );
+    expect(document.querySelector('[data-module="bills"]')).toBeNull();
+    expect(document.querySelector('[data-module="receipts"]')).toBeNull();
+  });
+});
 
-describe("Modules screen end to end", { retry: 2 }, () => {
+describe("Modules screen end to end", () => {
   async function openModules(user: ReturnType<typeof userEvent.setup>): Promise<void> {
     await user.click(within(nav()).getByRole("button", { name: "Settings" }));
     await user.click(await screen.findByRole("tab", { name: "Modules" }));
@@ -513,7 +522,7 @@ describe("Modules screen end to end", { retry: 2 }, () => {
   });
 });
 
-describe("the Register and Chat pages follow the installed state of Business", { retry: 2 }, () => {
+describe("the Register and Chat pages follow the installed state of Business", () => {
   const BUSINESS_HINT = /Create an invoice for Acme/;
 
   async function bookWithBusinessAndTransaction(): Promise<number> {
@@ -563,13 +572,13 @@ describe("the Register and Chat pages follow the installed state of Business", {
   it("Chat offers the Business assistant hint while installed and omits it when removed", async () => {
     await createBusiness(t.repos, { name: "Acme" });
     await choose({ business: true });
-    forgetChat(t.repos);
+    forgetChat();
     render(<ChatPage repos={t.repos} />);
     expect((await screen.findByText(BUSINESS_HINT)).textContent).toContain("Mark INV-2026-014");
     cleanup();
 
     await choose({ business: false });
-    forgetChat(t.repos);
+    forgetChat();
     render(<ChatPage repos={t.repos} />);
     await screen.findByRole("group", { name: "Example questions" });
     // Wait past the availability check, then confirm the hint never appears.

@@ -139,6 +139,19 @@ describe("report query engine fixture book", () => {
     expect(await allTimeWindow(t.repos)).toEqual(REPORT_FIXTURE_ALL_TIME);
   });
 
+  it("UXP-B1: a category with payments in two years is one row all-time and splits by year window", async () => {
+    const utilitiesIn = async (from: string, to: string) =>
+      (
+        await runReportQuery(t.repos, { dimension: "category", grain: "all", filter: { from, to } })
+      ).find((r) => r.groupLabel === "Utilities")?.total_cents;
+    // Precondition: the fixture's Utilities payments sit in 2024 and 2025.
+    expect(await utilitiesIn("2024-01-01", "2024-12-31")).toBe(2900);
+    expect(await utilitiesIn("2025-01-01", "2025-12-31")).toBe(5000);
+    expect(await utilitiesIn(REPORT_FIXTURE_ALL_TIME.from, REPORT_FIXTURE_ALL_TIME.to)).toBe(
+      2900 + 5000,
+    );
+  });
+
   it("conserves fixture payment cents for all five dimension/grain pairs", async () => {
     const expectedSum = reportFixturePaymentSum();
     expect(expectedSum).toBe(FIXTURE_TOTAL_CENTS);

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AppSettings } from "../src/settings";
@@ -68,6 +67,7 @@ function localStatus(readOnlyReason: string | null): SharedBookStatus {
     lockHolder: null,
     lastError: null,
     conflictCopyPath: null,
+    conflictCopyReason: null,
   };
 }
 
@@ -80,6 +80,7 @@ describe("BookReadOnlyContext", () => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
       bookMode: "local",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: true, retention: 20, intervalDays: 7, lastBackupAt: null },
     };
@@ -148,6 +149,7 @@ describe("BookReadOnlyContext in a shared book", () => {
     persistedSettings = {
       bookPath: SHARED,
       bookMode: "shared",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
     };

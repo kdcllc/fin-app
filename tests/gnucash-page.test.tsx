@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { StrictMode } from "react";
+import { StrictMode } from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

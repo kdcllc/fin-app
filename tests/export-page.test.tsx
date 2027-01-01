@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -109,7 +109,7 @@ afterEach(() => {
 
 function mount(opts: { readOnly?: boolean; repos?: Repositories } = {}) {
   const pick = vi.fn(async (name: string) => `/tmp/out/${name}`);
-  const write = vi.fn(async () => undefined);
+  const write = mockTaking<[string, string, string]>()(async () => undefined);
   const view = render(
     <BookReadOnlyContext.Provider value={opts.readOnly ?? false}>
       <ExportPage repos={opts.repos ?? repos} pickSavePath={pick} writeFile={write} />

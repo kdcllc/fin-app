@@ -5,6 +5,7 @@
  * and external services are mocked. All data is invented.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createBusiness, updateBusiness, type Repositories } from "../src/core";
@@ -15,7 +16,7 @@ let t: TestDb;
 let repos: Repositories;
 let persistedSettings: AppSettings;
 const update = vi.hoisted(() => ({ result: { status: "none" } as { status: string } }));
-const openBookMock = vi.fn(async () => ({ db: t.db, repos: t.repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: t.db, repos: t.repos }));
 
 vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
@@ -139,6 +140,7 @@ beforeEach(() => {
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };

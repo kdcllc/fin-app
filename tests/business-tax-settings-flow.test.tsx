@@ -3,8 +3,8 @@
  * Business settings, reports, tax lines and the register through the REAL App shell over a temp
  * test database. Only Tauri bridges and external services are mocked. All data is invented.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -23,7 +23,7 @@ let t: TestDb;
 let repos: Repositories;
 let persistedSettings: AppSettings;
 const update = vi.hoisted(() => ({ result: { status: "none" } as { status: string } }));
-const openBookMock = vi.fn(async () => ({ db: t.db, repos: t.repos }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: t.db, repos: t.repos }));
 
 vi.mock("../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
@@ -149,6 +149,7 @@ beforeEach(() => {
   persistedSettings = {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
   };
@@ -215,7 +216,7 @@ describe("settings to reports to tax lines to the register (R2)", () => {
     );
     const expenseRow = within(screen.getByRole("table", { name: "Expenses" }))
       .getByText(/Supplies/)
-      .closest("tr") as HTMLElement;
+      .closest("tr") as HTMLTableRowElement;
     expect(expenseRow.cells[0].textContent).toBe("22");
     expect(expenseRow.textContent).toContain("$80.00");
     expect(totals()).toContain("$200.00");

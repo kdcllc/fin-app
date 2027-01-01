@@ -262,6 +262,7 @@ function makeSettings(): AppSettings {
   return {
     bookPath: "/tmp/fin-app/fin-app.db",
     bookMode: "local",
+    lastSharedPath: null,
     defaultYear: null,
     backups: { enabled: true, retention: 20, intervalDays: 7, lastBackupAt: null },
   };

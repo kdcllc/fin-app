@@ -196,8 +196,10 @@ const list = (opts: { since?: string; max: number }) =>
 
 // These findBy* calls wait for the page's own mail sync (fetch, classify, store, re-render). The
 // 1 s default is too short when the whole suite loads the machine (seen on path 1), so they wait up
-// to 10 s; a pass still returns as soon as the element appears.
+// to 10 s; a pass still returns as soon as the element appears. The test limit must outlast that
+// wait (the 5 s default would cut a 10 s wait short), so the file sets it explicitly.
 const SYNC_WAIT = { timeout: 10_000 };
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("path 1: signed confirmation link and an unsigned claim", () => {
   it("offers only the on-domain link of the proved mail and opens it once, after confirming", async () => {
@@ -233,10 +235,10 @@ describe("path 1: signed confirmation link and an unsigned claim", () => {
     expect(rb).toMatchObject({ category: "done", authenticated: false, link_url: null });
 
     await user.click(button);
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", {}, SYNC_WAIT);
     expect(h.openUrl).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Open link" }));
-    await waitFor(() => expect(h.openUrl).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(h.openUrl).toHaveBeenCalledTimes(1), SYNC_WAIT);
     expect(h.openUrl).toHaveBeenCalledWith(onDomain);
   });
 });
@@ -299,14 +301,14 @@ describe("path 3: follow-ups for letters without a closing reply", () => {
     const user = userEvent.setup();
     render(<LettersPage {...props()} />);
     const send = await screen.findByRole("button", { name: "Send follow-ups" }, SYNC_WAIT);
-    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false), SYNC_WAIT);
     await user.click(send);
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", {}, SYNC_WAIT);
     expect(dialog.textContent).toContain(brokerB.privacy_email ?? "?");
     expect(dialog.textContent).not.toContain(brokerA.privacy_email ?? "?");
     expect(h.sent).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Send follow-ups" }));
-    await waitFor(() => expect(h.sent).toHaveLength(1));
+    await waitFor(() => expect(h.sent).toHaveLength(1), SYNC_WAIT);
 
     expect(h.sent[0].subject).toMatch(/^Re: /);
     expect(refOf(h.sent[0].subject)).toBe(refOf(b.subject));
@@ -369,7 +371,11 @@ describe("path 5: a phase 1 sign-in is asked to sign in again", () => {
     const user = userEvent.setup();
     render(<RepliesPage {...props()} />);
     expect(
-      await screen.findByText("Sign in again so fin-app can read broker replies."),
+      await screen.findByText(
+        "Sign in again so fin-app can read broker replies.",
+        undefined,
+        SYNC_WAIT,
+      ),
     ).toBeTruthy();
     expect(screen.queryByText(message)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();

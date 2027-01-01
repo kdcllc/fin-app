@@ -4,7 +4,6 @@
  * "Show all dates" clears them, an empty range says so, balances ignore the dates, and a save
  * outside the shown dates says so. The clock is pinned to 2026-12-16; all data is invented.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useState } from "react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,8 +9,14 @@ import {
   DatabaseLockedError,
   ForeignKeyViolationError,
   type Account,
+  type AccountPatch,
   type Category,
+  type CategoryPatch,
+  type NewAccount,
+  type NewCategory,
+  type NewPayee,
   type Payee,
+  type PayeePatch,
   type Repositories,
 } from "../src/core";
 import { EntityManagementPage } from "../src/pages/EntityManagementPage";
@@ -99,7 +105,7 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         const match = accounts.find((row) => row.id === id) ?? null;
         return match ? cloneAccount(match) : null;
       },
-      async insert(input) {
+      async insert(input: NewAccount) {
         const account: Account = {
           id: nextAccountId,
           name: input.name,
@@ -120,7 +126,7 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         accounts = [...accounts, account];
         return cloneAccount(account);
       },
-      async update(id: number, patch) {
+      async update(id: number, patch: AccountPatch) {
         const index = accounts.findIndex((row) => row.id === id);
         if (index < 0) return null;
         accounts[index] = {
@@ -158,7 +164,7 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         const match = categories.find((row) => row.id === id) ?? null;
         return match ? cloneCategory(match) : null;
       },
-      async insert(input) {
+      async insert(input: NewCategory) {
         const nextId = Math.max(0, ...categories.map((row) => row.id)) + 1;
         const category: Category = {
           id: nextId,
@@ -170,7 +176,7 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         categories = [...categories, category];
         return cloneCategory(category);
       },
-      async update(id: number, patch) {
+      async update(id: number, patch: CategoryPatch) {
         const index = categories.findIndex((row) => row.id === id);
         if (index < 0) return null;
         categories[index] = {
@@ -203,7 +209,7 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         const match = payees.find((row) => row.id === id) ?? null;
         return match ? clonePayee(match) : null;
       },
-      async insert(input) {
+      async insert(input: NewPayee) {
         const nextId = Math.max(0, ...payees.map((row) => row.id)) + 1;
         const payee: Payee = {
           id: nextId,
@@ -216,7 +222,7 @@ function createMockRepos(config: MockConfig = {}): Repositories {
         payees = [...payees, payee];
         return clonePayee(payee);
       },
-      async update(id: number, patch) {
+      async update(id: number, patch: PayeePatch) {
         const index = payees.findIndex((row) => row.id === id);
         if (index < 0) return null;
         payees[index] = {
@@ -300,11 +306,11 @@ function createMockRepos(config: MockConfig = {}): Repositories {
     payments: {} as Repositories["payments"],
     recurringBills: {} as Repositories["recurringBills"],
     async withTransaction<T>(work: (txRepos: Repositories) => Promise<T>): Promise<T> {
-      return work(repos as Repositories);
+      return work(repos as unknown as Repositories);
     },
   };
 
-  return repos as Repositories;
+  return repos as unknown as Repositories;
 }
 
 async function waitForEntitiesReady() {
@@ -460,7 +466,7 @@ describe("EntityManagementPage", () => {
         name: "Savings",
         type: "ASSET",
         subtype: "bank",
-        parent_id: root?.id ?? null,
+        parent_id: root!.id,
       });
       await openNewAccountDialog(t.repos, user);
       await waitFor(() => rowFor("Accounts", "Savings"));
@@ -543,7 +549,7 @@ describe("EntityManagementPage", () => {
         name: "Savings",
         type: "ASSET",
         subtype: "bank",
-        parent_id: root?.id ?? null,
+        parent_id: root!.id,
       });
       const button = await openNewAccountDialog(t.repos, user, true);
       expect((button as HTMLButtonElement).disabled).toBe(true);
@@ -821,7 +827,7 @@ describe("EntityManagementPage accounts and account changes (real book)", () => 
       name,
       type: liability ? "LIABILITY" : "ASSET",
       subtype,
-      parent_id: root?.id ?? null,
+      parent_id: root!.id,
     });
   }
 

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -70,7 +69,7 @@ async function issued(cents: number, issueDate: string, customerId = cust.id) {
 }
 
 async function paidOf(invoiceId: number): Promise<number> {
-  return (await getInvoiceDetail(repos, invoiceId)).paid_cents;
+  return (await getInvoiceDetail(repos, invoiceId))!.paid_cents;
 }
 
 async function tableRow(name: string, text: string): Promise<HTMLElement> {

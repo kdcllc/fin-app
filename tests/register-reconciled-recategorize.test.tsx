@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -99,6 +98,10 @@ describe("Register: recategorize a reconciled entry in place", () => {
     await user.type(transfer, "Fuel R");
     await user.click(toolbarButton("Enter"));
     await waitFor(() => expect(screen.queryByLabelText("Edit memo")).toBeNull());
+    // UXP-B37: the recategorize leaves the amount and running balance of the row untouched.
+    const row = (await screen.findByText("Fuel R", { selector: "td, td *" })).closest("tr")!;
+    expect(within(row).getByText("-$7.00")).toBeTruthy();
+    expect(within(row).getAllByText("$7.00").length).toBeGreaterThan(0);
     const stored = (await t.repos.ledger.getTransaction(tx.id))!;
     expect(stored.splits.find((s) => s.account_id === fuel.id)?.amount_cents).toBe(700);
     expect(stored.splits.find((s) => s.account_id === checking.id)?.reconcile_state).toBe("y");

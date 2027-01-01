@@ -327,7 +327,10 @@ describe("investment import engine", () => {
           b.account.id,
         ),
       );
-      const [position] = await holdings(t.repos, b.account.id, "2024-12-31");
+      const [position] = await holdings(t.repos, {
+        accountId: b.account.id,
+        asOf: "2024-12-31",
+      });
       // 20 shares, split +10 (x1.5) -> 30, FIFO sale of 15 closes the first lot (cost 1000.00).
       expect(position.quantity).toBe(15 * SH);
       expect(position.costBasisCents).toBe(3000_00);
@@ -808,13 +811,53 @@ describe("investment import engine: legacy re-import (fix cycle 1)", () => {
     });
     const review = await buildReview(t.repos, file([now], { source: "csv" }), b.account.id);
     expect(review.lines.map((l) => l.status)).toEqual(["duplicate"]);
-    // Same hash route without a key match: a different id must not match.
+    // Same hash route with a different id: the key does not match (`fitid:902` is not stored), so
+    // this duplicate comes from the legacy hash alone (same date, amount, kind). The key route is
+    // guarded separately below, where every hash differs.
     const other = await buildReview(
       t.repos,
       file([{ ...now, line_key: "csvid:902" }], { source: "csv" }),
       b.account.id,
     );
     expect(other.lines[0].status).toBe("duplicate"); // legacy hash (same date, amount, kind)
+  });
+
+  it("a CSV row whose content hash differs is still a duplicate when the legacy fitid key matches", async () => {
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const old = makeStagedLine({
+      kind: "interest",
+      date: "2024-05-01",
+      security: null,
+      amount_cents: 125,
+      source_location: "row 2",
+      line_key: fitidLineKey("903"),
+    });
+    await commitReview(
+      t.repos,
+      await buildReview(t.repos, file([old], { source: "csv" }), b.account.id),
+    );
+    // A different date and amount: neither the content hash nor the legacy hash can match, so
+    // only the `fitid:903` key stored before the upgrade can mark this row.
+    const edited = makeStagedLine({
+      kind: "interest",
+      date: "2024-05-09",
+      security: { cusip: null, symbol: "CASHX", name: "CASHX", kind: "stock" },
+      amount_cents: 999,
+      source_location: "row 2",
+      line_key: "csvid:903",
+    });
+    const sameId = await buildReview(t.repos, file([edited], { source: "csv" }), b.account.id);
+    expect(sameId.lines.map((l) => l.status)).toEqual(["duplicate"]);
+    // Precondition for the proof: without the matching id the same edited row is new.
+    const otherId = await buildReview(
+      t.repos,
+      file([{ ...edited, line_key: "csvid:904" }], { source: "csv" }),
+      b.account.id,
+    );
+    expect(otherId.lines.map((l) => l.status)).not.toContain("duplicate");
   });
 
   it("E25: a cash-only GnuCash transaction the full import stored is not staged again", async () => {

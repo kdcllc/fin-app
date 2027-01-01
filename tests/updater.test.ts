@@ -7,6 +7,7 @@ import {
   type CheckForUpdateResult,
   type UpdaterDeps,
 } from "../src/updater";
+import type { Update } from "@tauri-apps/plugin-updater";
 
 type MockUpdate = {
   version: string;
@@ -14,6 +15,11 @@ type MockUpdate = {
   date?: string;
   downloadAndInstall: ReturnType<typeof vi.fn>;
 };
+
+/** The plugin's Update is a class with private state; the code under test reads only these fields. */
+function asUpdate(update: MockUpdate): Update {
+  return update as unknown as Update;
+}
 
 function makeDeps(overrides: Partial<UpdaterDeps> = {}): UpdaterDeps {
   return {
@@ -40,7 +46,7 @@ function simulateLaunchCheckConsumer(
   result: CheckForUpdateResult,
   onAvailable: (version: string) => void,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- parameter mirrors the App.tsx consumer signature; call sites pass it to assert it is never called
-  setErrorUi: (message: string) => void,
+  _setErrorUi: (message: string) => void,
 ): void {
   if (result.status === "available") {
     onAvailable(result.version);
@@ -54,7 +60,7 @@ function simulateLaunchCheckConsumer(
 describe("a copy the store updates", () => {
   it("never contacts the update server or installs", async () => {
     const deps = makeDeps({
-      check: vi.fn(async () => makeUpdate() as never),
+      check: vi.fn(async () => asUpdate(makeUpdate())),
       updatesFromStore: vi.fn(async () => true),
     });
 
@@ -77,7 +83,7 @@ describe("checkForUpdate", () => {
       body: "Bug fixes",
       date: "2026-01-15T00:00:00.000Z",
     });
-    const deps = makeDeps({ check: vi.fn(async () => update) });
+    const deps = makeDeps({ check: vi.fn(async () => asUpdate(update)) });
 
     await expect(checkForUpdate(deps)).resolves.toEqual({
       status: "available",
@@ -89,7 +95,7 @@ describe("checkForUpdate", () => {
 
   it("maps empty body to notes empty string", async () => {
     const update = makeUpdate({ body: undefined, date: "2026-01-15T00:00:00.000Z" });
-    const deps = makeDeps({ check: vi.fn(async () => update) });
+    const deps = makeDeps({ check: vi.fn(async () => asUpdate(update)) });
 
     const result = await checkForUpdate(deps);
     expect(result).toMatchObject({ status: "available", notes: "" });
@@ -97,7 +103,7 @@ describe("checkForUpdate", () => {
 
   it("maps missing date to empty date string", async () => {
     const update = makeUpdate({ date: undefined });
-    const deps = makeDeps({ check: vi.fn(async () => update) });
+    const deps = makeDeps({ check: vi.fn(async () => asUpdate(update)) });
 
     const result = await checkForUpdate(deps);
     expect(result).toMatchObject({ status: "available", date: "" });
@@ -105,7 +111,7 @@ describe("checkForUpdate", () => {
 
   it("maps whitespace-only date to empty date string", async () => {
     const update = makeUpdate({ date: "   " });
-    const deps = makeDeps({ check: vi.fn(async () => update) });
+    const deps = makeDeps({ check: vi.fn(async () => asUpdate(update)) });
 
     const result = await checkForUpdate(deps);
     expect(result).toMatchObject({ status: "available", date: "" });
@@ -145,7 +151,7 @@ describe("checkForUpdate", () => {
 describe("downloadAndInstall", () => {
   it("re-runs check inside downloadAndInstall", async () => {
     const update = makeUpdate();
-    const check = vi.fn(async () => update);
+    const check = vi.fn(async () => asUpdate(update));
     const onProgress = vi.fn();
     const deps = makeDeps({ check });
 
@@ -176,7 +182,7 @@ describe("downloadAndInstall", () => {
         handler({ event: "Finished" });
       }),
     });
-    const deps = makeDeps({ check: vi.fn(async () => update) });
+    const deps = makeDeps({ check: vi.fn(async () => asUpdate(update)) });
 
     const result = await downloadAndInstall(onProgress, deps);
 
@@ -191,7 +197,7 @@ describe("downloadAndInstall", () => {
     const update = makeUpdate({
       downloadAndInstall: vi.fn(async () => {}),
     });
-    const deps = makeDeps({ check: vi.fn(async () => update) });
+    const deps = makeDeps({ check: vi.fn(async () => asUpdate(update)) });
 
     await expect(downloadAndInstall(vi.fn(), deps)).resolves.toEqual({ status: "installed" });
   });
@@ -202,7 +208,7 @@ describe("downloadAndInstall", () => {
         throw new Error("network timeout");
       }),
     });
-    const deps = makeDeps({ check: vi.fn(async () => update) });
+    const deps = makeDeps({ check: vi.fn(async () => asUpdate(update)) });
 
     const result = await downloadAndInstall(vi.fn(), deps);
     expect(result).toEqual({

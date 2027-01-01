@@ -10,7 +10,7 @@ import {
   updateManualPayment,
   deletePayment,
 } from "../../src/core";
-import type { Payment } from "../../src/core";
+import type { NewNonXlsxPayment, NewPayment, NewXlsxPayment } from "../../src/core/entities";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 describe("payments repository", () => {
@@ -34,7 +34,11 @@ describe("payments repository", () => {
     expect((await t.repos.payments.get(created.id))?.check_number).toBe("1042");
   });
 
-  function pay(date: string, amount_cents: number, extra: Partial<Payment> = {}) {
+  function pay(
+    date: string,
+    amount_cents: number,
+    extra: Partial<NewNonXlsxPayment> | Partial<NewXlsxPayment> = {},
+  ) {
     return t.repos.payments.insert({
       payee_id: payeeId,
       account_id: accountId,
@@ -43,7 +47,7 @@ describe("payments repository", () => {
       amount_cents,
       source: "manual",
       ...extra,
-    });
+    } as NewPayment);
   }
 
   it("getMany reads several payments in one query, skips unknown ids, and runs none for an empty list", async () => {
@@ -727,6 +731,7 @@ describe("payments repository", () => {
       date: "2026-03-02",
       amount_cents: 100,
       memo: "manual memo",
+      source: "manual",
     });
     const kept = await t.repos.payments.update(manual.id, { memo: undefined });
     expect(kept?.memo).toBe("manual memo");

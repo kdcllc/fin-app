@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, type PathLike, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -279,7 +279,7 @@ describe("design-system guard matchers", () => {
 
   it("detects an @import pointing at a missing file", () => {
     const css = '@import "./styles/a.css";\n@import "./styles/gone.css";';
-    const exists = (p: string) => p.endsWith("a.css");
+    const exists = (p: PathLike) => String(p).endsWith("a.css");
     expect(missingImports("/r/App.css", css, exists)).toEqual(["./styles/gone.css"]);
     expect(missingImports("/r/App.css", '@import "./styles/a.css";', exists)).toEqual([]);
   });

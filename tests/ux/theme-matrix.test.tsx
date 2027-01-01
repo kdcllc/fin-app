@@ -104,6 +104,7 @@ let repos: Repositories;
 const settings: AppSettings = {
   bookPath: "/tmp/fin-app/fin-app.db",
   bookMode: "local",
+  lastSharedPath: null,
   defaultYear: null,
   backups: { enabled: false, retention: 20, intervalDays: 7, lastBackupAt: null },
 };
@@ -194,7 +195,7 @@ beforeAll(async () => {
     name: "Checking M",
     type: "ASSET",
     subtype: "bank",
-    parent_id: root.id,
+    parent_id: root!.id,
   });
   checkingId = checking.id;
 });

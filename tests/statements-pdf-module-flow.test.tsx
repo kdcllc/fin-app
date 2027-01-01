@@ -7,7 +7,6 @@
  * The readiness wording (the "confirmation state" text) is deliberately not asserted: the
  * checkbox label and the Import button's state carry those checks instead.
  */
-import React from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

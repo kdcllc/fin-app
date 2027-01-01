@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { Database, Repositories } from "../../src/core";
 import { DEFAULT_ACCOUNT_VIEW_STATE } from "../../src/core/account-view-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "../support/typed-mock";
 import {
   Dialog,
   InlineAlert,
@@ -36,25 +37,23 @@ const reposStub: Repositories = {
   } as unknown as Repositories["ledger"],
   payees: {
     list: vi.fn(async () => []),
-  } as Repositories["payees"],
+  } as unknown as Repositories["payees"],
   payments: {
     list: vi.fn(async () => []),
-  } as Repositories["payments"],
+  } as unknown as Repositories["payments"],
   recurringBills: {
     list: vi.fn(async () => []),
     listSuggestionDismissals: vi.fn(async () => []),
-  } as Repositories["recurringBills"],
+  } as unknown as Repositories["recurringBills"],
   statements: {
     latestStatementBalance: vi.fn(async () => null),
     listImports: vi.fn(async () => []),
   } as unknown as Repositories["statements"],
   batch: vi.fn(async () => []),
-  withTransaction: vi.fn(async (work: (repos: Repositories) => Promise<unknown>) =>
-    work(reposStub),
-  ),
-};
+  withTransaction: async <T,>(work: (repos: Repositories) => Promise<T>) => work(reposStub),
+} as unknown as Repositories;
 const dbStub = {} as Database;
-const openBookMock = vi.fn(async () => ({ db: dbStub, repos: reposStub }));
+const openBookMock = mockTaking<[string]>()(async () => ({ db: dbStub, repos: reposStub }));
 
 const persisted = {
   bookPath: "/tmp/fin-app/fin-app.db",
@@ -64,7 +63,7 @@ const persisted = {
 };
 vi.mock("../../src/book", () => ({
   BOOK_FILE_NAME: "fin-app.db",
-  openBook: () => openBookMock(),
+  openBook: (path: string) => openBookMock(path),
 }));
 vi.mock("../../src/backup", () => ({
   backupNow: vi.fn(),

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import React from "react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ToastRegion } from "../src/components";
 import { ImportPage } from "../src/pages/ImportPage";
 import { DatabaseLockedError } from "../src/core";
 import { clearRememberedSkips } from "../src/pages/import/duplicates";
@@ -669,11 +669,13 @@ describe("import review UI", () => {
 
   function renderImport() {
     return render(
-      <ImportPage
-        repos={t.repos}
-        pickWorkbookPath={pickWorkbookPathMock}
-        readWorkbook={readWorkbookMock}
-      />,
+      <ToastRegion>
+        <ImportPage
+          repos={t.repos}
+          pickWorkbookPath={pickWorkbookPathMock}
+          readWorkbook={readWorkbookMock}
+        />
+      </ToastRegion>,
     );
   }
 
@@ -1377,9 +1379,9 @@ describe("import review UI", () => {
       const timers = vi.spyOn(globalThis, "setTimeout");
       const { user, view } = await load([["Quib Ltd", "01/12 $7.31"]]);
       const message = await commit(user);
-      expect(message.closest(".ui-toast--success")).toBeTruthy();
+      expect(message.closest(".ui-toast-region .ui-toast--success")).toBeTruthy();
       const archived = await screen.findByText(/^Archived to/);
-      expect(archived.closest(".ui-toast--success")).toBeTruthy();
+      expect(archived.closest(".ui-toast-region .ui-toast--success")).toBeTruthy();
       expect(timers.mock.calls.filter(([, ms]) => ms === 10000).length).toBeGreaterThanOrEqual(2);
       timers.mockRestore();
       view.unmount();

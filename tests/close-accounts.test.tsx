@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -194,7 +193,7 @@ describe("closing from account details", () => {
     const toggle = await within(details).findByRole("button", { name: "Close account" });
     const dialogClose = within(details).getByRole("button", { name: "Close" });
     const footer = toggle.parentElement as HTMLElement;
-    const buttons = Array.from(footer.querySelectorAll("button"));
+    const buttons = Array.from(footer.querySelectorAll<HTMLElement>("button"));
     expect(buttons[0]).toBe(toggle);
     expect(buttons[buttons.length - 1]).toBe(dialogClose);
     expect(buttons.indexOf(dialogClose) - buttons.indexOf(toggle)).toBeGreaterThan(1);

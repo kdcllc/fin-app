@@ -229,6 +229,12 @@ describe("updateTransaction on a reconciled transaction", () => {
     await t.db.execute("UPDATE splits SET reconcile_state = 'y' WHERE id = ?", [b.id]);
     const reconciledBefore = await ledger.sumReconciledRaw(checking.id);
     expect(reconciledBefore).toBe(-500);
+    // Precondition: the two twins are distinct rows and only b is ticked before the edit.
+    expect(a.id).not.toBe(b.id);
+    const seeded = new Map(
+      (await getTransaction(ledger, tx.id))!.splits.map((s) => [s.memo, s.reconcile_state]),
+    );
+    expect([seeded.get("a"), seeded.get("b")]).toEqual(["n", "y"]);
     await updateTransaction(ledger, tx.id, {
       date: "2025-03-01",
       memo: "Edited",
@@ -242,7 +248,10 @@ describe("updateTransaction on a reconciled transaction", () => {
     const byMemo = new Map(stored.splits.map((s) => [s.memo, s.reconcile_state]));
     expect(byMemo.get("a")).toBe("n");
     expect(byMemo.get("b")).toBe("y");
-    expect(a.id).not.toBe(b.id);
+    // The tick stays on the one split it was on and is not copied to its same-amount twin.
+    expect(
+      stored.splits.filter((s) => s.account_id === checking.id && s.reconcile_state === "y"),
+    ).toHaveLength(1);
     expect(await ledger.sumReconciledRaw(checking.id)).toBe(reconciledBefore);
   });
 

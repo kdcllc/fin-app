@@ -81,7 +81,7 @@ beforeEach(async () => {
       name: "Checking Q",
       type: "ASSET",
       subtype: "bank",
-      parent_id: root.id,
+      parent_id: root!.id,
     })
   ).id;
 });
@@ -542,7 +542,7 @@ describe("sync: failed month guess cache, renamed folders, skips", () => {
         name: "Checking/Q",
         type: "ASSET",
         subtype: "bank",
-        parent_id: root.id,
+        parent_id: root!.id,
       })
     ).id;
     expect(await archiveLabelFor(t.repos, accountId, "Checking Q")).toBe("Checking Q");
@@ -553,7 +553,7 @@ describe("sync: failed month guess cache, renamed folders, skips", () => {
         name: "Checking?Q",
         type: "ASSET",
         subtype: "bank",
-        parent_id: root.id,
+        parent_id: root!.id,
       })
     ).id;
     // "Checking?Q" sanitizes to the same folder as the lower-id "Checking/Q": it gets its id.
@@ -568,7 +568,7 @@ describe("sync: failed month guess cache, renamed folders, skips", () => {
         name: "Other",
         type: "ASSET",
         subtype: "bank",
-        parent_id: root.id,
+        parent_id: root!.id,
       })
     ).id;
     await t.repos.statementLibrary.add({

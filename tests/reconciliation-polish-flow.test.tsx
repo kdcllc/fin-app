@@ -4,7 +4,7 @@
  * production migrations): Register -> Reconcile button, mixed split states across a transfer,
  * zero-qualifying refusal and form reset, and backend write failures on the Reconcile page.
  */
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,

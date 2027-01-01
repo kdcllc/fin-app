@@ -5,7 +5,6 @@
  * share payee matching and the learned alias; the register shows what was posted.
  * Every name, amount and date is invented.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

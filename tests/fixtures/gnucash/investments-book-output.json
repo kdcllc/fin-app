@@ -1,0 +1,587 @@
+{
+  "accounts": [
+    {
+      "account_type": "ROOT",
+      "commodity_cusip": null,
+      "commodity_fraction": 0,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "",
+      "commodity_namespace": "",
+      "description": "",
+      "full_path": "",
+      "guid": "a0000000000000000000000000000000",
+      "hidden": false,
+      "name": "Root Account",
+      "parent_guid": null,
+      "placeholder": false
+    },
+    {
+      "account_type": "ASSET",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "Placeholder for assets",
+      "full_path": "Assets",
+      "guid": "a0000000000000000000000000000001",
+      "hidden": false,
+      "name": "Assets",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "ASSET",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "Invented brokerage parent",
+      "full_path": "Assets:Brokerage",
+      "guid": "a0000000000000000000000000000003",
+      "hidden": false,
+      "name": "Brokerage",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": true
+    },
+    {
+      "account_type": "STOCK",
+      "commodity_cusip": "ZZ0000ACME1",
+      "commodity_fraction": 10000,
+      "commodity_fullname": "Acme Widgets Inc",
+      "commodity_mnemonic": "ACME",
+      "commodity_namespace": "NASDAQ",
+      "description": "",
+      "full_path": "Assets:Brokerage:ACME",
+      "guid": "a0000000000000000000000000000005",
+      "hidden": false,
+      "name": "ACME",
+      "parent_guid": "a0000000000000000000000000000003",
+      "placeholder": false
+    },
+    {
+      "account_type": "STOCK",
+      "commodity_cusip": "ZZ0000BOLT2",
+      "commodity_fraction": 1000,
+      "commodity_fullname": "Bolt Industries",
+      "commodity_mnemonic": "BOLT",
+      "commodity_namespace": "NYSE",
+      "description": "",
+      "full_path": "Assets:Brokerage:BOLT",
+      "guid": "a0000000000000000000000000000006",
+      "hidden": false,
+      "name": "BOLT",
+      "parent_guid": "a0000000000000000000000000000003",
+      "placeholder": false
+    },
+    {
+      "account_type": "BANK",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "Brokerage cash",
+      "full_path": "Assets:Brokerage:Cash",
+      "guid": "a0000000000000000000000000000004",
+      "hidden": false,
+      "name": "Cash",
+      "parent_guid": "a0000000000000000000000000000003",
+      "placeholder": false
+    },
+    {
+      "account_type": "STOCK",
+      "commodity_cusip": "ZZ0000EURX4",
+      "commodity_fraction": 100,
+      "commodity_fullname": "Euro Example SA",
+      "commodity_mnemonic": "EURX",
+      "commodity_namespace": "EURONEXT",
+      "description": "",
+      "full_path": "Assets:Brokerage:EURX",
+      "guid": "a0000000000000000000000000000008",
+      "hidden": false,
+      "name": "EURX",
+      "parent_guid": "a0000000000000000000000000000003",
+      "placeholder": false
+    },
+    {
+      "account_type": "MUTUAL",
+      "commodity_cusip": "ZZ0000IDXF3",
+      "commodity_fraction": 100000,
+      "commodity_fullname": "Fake Index Fund",
+      "commodity_mnemonic": "FAKEX",
+      "commodity_namespace": "FUND",
+      "description": "",
+      "full_path": "Assets:Brokerage:FAKEX",
+      "guid": "a0000000000000000000000000000007",
+      "hidden": false,
+      "name": "FAKEX",
+      "parent_guid": "a0000000000000000000000000000003",
+      "placeholder": false
+    },
+    {
+      "account_type": "BANK",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "Invented checking",
+      "full_path": "Assets:Checking",
+      "guid": "a0000000000000000000000000000002",
+      "hidden": false,
+      "name": "Checking",
+      "parent_guid": "a0000000000000000000000000000001",
+      "placeholder": false
+    },
+    {
+      "account_type": "EQUITY",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Equity",
+      "guid": "a000000000000000000000000000000d",
+      "hidden": false,
+      "name": "Equity",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "EQUITY",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Equity:Opening Balances",
+      "guid": "a000000000000000000000000000000e",
+      "hidden": false,
+      "name": "Opening Balances",
+      "parent_guid": "a000000000000000000000000000000d",
+      "placeholder": false
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses",
+      "guid": "a000000000000000000000000000000b",
+      "hidden": false,
+      "name": "Expenses",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "EXPENSE",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Expenses:Brokerage Fees",
+      "guid": "a000000000000000000000000000000c",
+      "hidden": false,
+      "name": "Brokerage Fees",
+      "parent_guid": "a000000000000000000000000000000b",
+      "placeholder": false
+    },
+    {
+      "account_type": "INCOME",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Income",
+      "guid": "a0000000000000000000000000000009",
+      "hidden": false,
+      "name": "Income",
+      "parent_guid": "a0000000000000000000000000000000",
+      "placeholder": true
+    },
+    {
+      "account_type": "INCOME",
+      "commodity_cusip": null,
+      "commodity_fraction": 100,
+      "commodity_fullname": "",
+      "commodity_mnemonic": "USD",
+      "commodity_namespace": "CURRENCY",
+      "description": "",
+      "full_path": "Income:Dividends",
+      "guid": "a000000000000000000000000000000a",
+      "hidden": false,
+      "name": "Dividends",
+      "parent_guid": "a0000000000000000000000000000009",
+      "placeholder": false
+    }
+  ],
+  "counts": {
+    "accounts": 15,
+    "budgets": 0,
+    "prices": 3,
+    "scheduled_transactions": 0,
+    "transactions": 10
+  },
+  "format": "sqlite",
+  "prices": [
+    {
+      "commodity": "ACME",
+      "currency": "USD",
+      "date": "2026-03-02",
+      "source": "user:price-editor",
+      "value_denom": 100,
+      "value_num": 1500
+    },
+    {
+      "commodity": "BOLT",
+      "currency": "USD",
+      "date": "2026-03-03",
+      "source": "user:price-editor",
+      "value_denom": 100,
+      "value_num": 2350
+    },
+    {
+      "commodity": "FAKEX",
+      "currency": "USD",
+      "date": "2026-03-10",
+      "source": "Finance::Quote",
+      "value_denom": 10,
+      "value_num": 2500
+    }
+  ],
+  "root_guid": "a0000000000000000000000000000000",
+  "skipped": [],
+  "transactions": [
+    {
+      "currency_mnemonic": "USD",
+      "description": "Opening balance",
+      "num": "",
+      "post_date": "2026-01-05",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 500000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000001",
+          "value_cents": 500000
+        },
+        {
+          "account_guid": "a000000000000000000000000000000e",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -500000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000002",
+          "value_cents": -500000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000001"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Buy Acme Widgets",
+      "num": "",
+      "post_date": "2026-03-02",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -150000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000003",
+          "value_cents": -150000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000005",
+          "action": "Buy",
+          "memo": "Buy 100",
+          "quantity_denom": 10000,
+          "quantity_num": 1000000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000004",
+          "value_cents": 150000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000002"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Buy Bolt",
+      "num": "",
+      "post_date": "2026-03-03",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000004",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -60500,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000005",
+          "value_cents": -60500
+        },
+        {
+          "account_guid": "a0000000000000000000000000000006",
+          "action": "Buy",
+          "memo": "Buy 25.5",
+          "quantity_denom": 1000,
+          "quantity_num": 25500,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000006",
+          "value_cents": 60000
+        },
+        {
+          "account_guid": "a000000000000000000000000000000c",
+          "action": "",
+          "memo": "Commission",
+          "quantity_denom": 100,
+          "quantity_num": 500,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000007",
+          "value_cents": 500
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000003"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Buy Fake Index Fund",
+      "num": "",
+      "post_date": "2026-03-10",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000004",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -100000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000008",
+          "value_cents": -100000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000007",
+          "action": "Buy",
+          "memo": "",
+          "quantity_denom": 100000,
+          "quantity_num": 4002500,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000009",
+          "value_cents": 100000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000004"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Sell Acme Widgets",
+      "num": "",
+      "post_date": "2026-05-01",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000004",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 80000,
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000a",
+          "value_cents": 80000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000005",
+          "action": "Sell",
+          "memo": "Sell 50",
+          "quantity_denom": 10000,
+          "quantity_num": -500000,
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000b",
+          "value_cents": -80000
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000005"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Bolt dividend",
+      "num": "",
+      "post_date": "2026-06-01",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000004",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 1200,
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000c",
+          "value_cents": 1200
+        },
+        {
+          "account_guid": "a000000000000000000000000000000a",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -1200,
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000d",
+          "value_cents": -1200
+        },
+        {
+          "account_guid": "a0000000000000000000000000000006",
+          "action": "Dividend",
+          "memo": "",
+          "quantity_denom": 1000,
+          "quantity_num": 0,
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000e",
+          "value_cents": 0
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000006"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Bolt dividend reinvested",
+      "num": "",
+      "post_date": "2026-06-15",
+      "splits": [
+        {
+          "account_guid": "a000000000000000000000000000000a",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -1200,
+          "reconcile_state": "n",
+          "split_guid": "f000000000000000000000000000000f",
+          "value_cents": -1200
+        },
+        {
+          "account_guid": "a0000000000000000000000000000006",
+          "action": "Buy",
+          "memo": "Reinvest 8",
+          "quantity_denom": 1000,
+          "quantity_num": 8000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000010",
+          "value_cents": 1200
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000007"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Acme dividend to bank",
+      "num": "",
+      "post_date": "2026-06-20",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000002",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 900,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000011",
+          "value_cents": 900
+        },
+        {
+          "account_guid": "a000000000000000000000000000000a",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -900,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000012",
+          "value_cents": -900
+        },
+        {
+          "account_guid": "a0000000000000000000000000000005",
+          "action": "Dividend",
+          "memo": "",
+          "quantity_denom": 10000,
+          "quantity_num": 0,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000013",
+          "value_cents": 0
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000008"
+    },
+    {
+      "currency_mnemonic": "USD",
+      "description": "Acme 2-for-1 split",
+      "num": "",
+      "post_date": "2026-07-01",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000005",
+          "action": "Split",
+          "memo": "Split +50",
+          "quantity_denom": 10000,
+          "quantity_num": 500000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000014",
+          "value_cents": 0
+        },
+        {
+          "account_guid": "a0000000000000000000000000000004",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": 0,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000015",
+          "value_cents": 0
+        }
+      ],
+      "txn_guid": "e0000000000000000000000000000009"
+    },
+    {
+      "currency_mnemonic": "EUR",
+      "description": "Buy Euro Example",
+      "num": "",
+      "post_date": "2026-08-01",
+      "splits": [
+        {
+          "account_guid": "a0000000000000000000000000000004",
+          "action": "",
+          "memo": "",
+          "quantity_denom": 100,
+          "quantity_num": -5000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000016",
+          "value_cents": -5000
+        },
+        {
+          "account_guid": "a0000000000000000000000000000008",
+          "action": "Buy",
+          "memo": "Buy 10",
+          "quantity_denom": 100,
+          "quantity_num": 1000,
+          "reconcile_state": "n",
+          "split_guid": "f0000000000000000000000000000017",
+          "value_cents": 5000
+        }
+      ],
+      "txn_guid": "e000000000000000000000000000000a"
+    }
+  ]
+}

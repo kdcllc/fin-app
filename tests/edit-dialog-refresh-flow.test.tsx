@@ -5,7 +5,6 @@
  * save on one must reach the other. Each test also checks the stored book. Every name, date and
  * amount is invented; the database is in memory.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useReducer, useState } from "react";
+import { useReducer, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ConfirmDialog } from "../../src/components";

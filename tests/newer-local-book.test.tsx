@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockTaking } from "./support/typed-mock";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AppSettings } from "../src/settings";
@@ -16,7 +16,7 @@ const reposStub = {
 const dbStub = {} as Database;
 const openBookMock = vi.fn(async (path: string) => ({ db: dbStub, repos: reposStub, path }));
 const invokeMock = vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async () => undefined);
-const dialogOpenMock = vi.fn(async () => null as string | null);
+const dialogOpenMock = mockTaking<[unknown]>()(async () => null as string | null);
 const scheduledBackupMock = vi.fn(async () => ({ status: "skipped", reason: "disabled" }));
 const checkForUpdateMock = vi.fn(async () => ({ status: "up-to-date" }));
 const archiveRenamesMock = vi.fn((repos: unknown, opts: { readOnly: boolean }) => ({
@@ -112,6 +112,7 @@ describe("newer local book banner", { timeout: 30_000 }, () => {
     persistedSettings = {
       bookPath: "/tmp/fin-app/fin-app.db",
       bookMode: "local",
+      lastSharedPath: null,
       defaultYear: null,
       backups: { enabled: true, retention: 20, intervalDays: 7, lastBackupAt: null },
     };

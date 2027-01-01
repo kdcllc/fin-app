@@ -4,7 +4,6 @@
  * the window (Tauri's drag-and-drop event, since the webview never sees file drops). Every
  * value is invented test data.
  */
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

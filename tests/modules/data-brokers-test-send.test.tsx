@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   send: vi.fn<
     (clientId: string, connectionId: string, message: Record<string, unknown>) => Promise<void>
   >(),
-  connect: vi.fn(async () => undefined),
+  connect: vi.fn<(args: Record<string, unknown>) => Promise<undefined>>(async () => undefined),
   connected: true,
   sendAs: null as string | null,
 }));

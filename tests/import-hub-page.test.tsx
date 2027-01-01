@@ -102,7 +102,10 @@ vi.mock("../src/pages/statements/StatementImportHistory", () => ({
 
 import { ImportHubPage } from "../src/pages/import-hub/ImportHubPage";
 import { useImportHub } from "../src/pages/import-hub/use-import-hub";
-import { StatementOverview } from "../src/pages/statements/StatementOverview";
+import {
+  StatementOverview,
+  type StatementOverviewProps,
+} from "../src/pages/statements/StatementOverview";
 
 const repos = { marker: "repos" } as unknown as Repositories;
 const db = { marker: "db" } as unknown as Database;
@@ -429,7 +432,7 @@ describe("module importers on the Import page", () => {
 });
 
 describe("statement overview on the Import page", () => {
-  const base = {
+  const base: StatementOverviewProps = {
     fileName: "invented.ofx",
     changeDisabled: false,
     lineCount: 3,
@@ -440,7 +443,7 @@ describe("statement overview on the Import page", () => {
     attentionCount: 0,
     warnings: [],
     busy: null,
-  } as const;
+  };
 
   it("shows Change file… only when the host gives it a handler", async () => {
     const onChangeFile = vi.fn();
@@ -464,7 +467,7 @@ describe("Import page hub (stable-0-58 task 07)", () => {
     const { result, rerender } = renderHook(
       (props: { detectors: readonly ImportDetector[]; detectorsReady: boolean }) =>
         useImportHub({ pickPaths: async () => ["/invented/trades.ofx"], sniff, ...props }),
-      { initialProps: { detectors: [], detectorsReady: false } },
+      { initialProps: { detectors: [] as readonly ImportDetector[], detectorsReady: false } },
     );
     await act(async () => {
       void result.current.choose();

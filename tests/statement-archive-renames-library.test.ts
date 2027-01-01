@@ -40,7 +40,7 @@ beforeEach(async () => {
       name: "Checking Q",
       type: "ASSET",
       subtype: "bank",
-      parent_id: root.id,
+      parent_id: root!.id,
     })
   ).id;
   await t.db.execute(

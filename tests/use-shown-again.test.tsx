@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useRef } from "react";
+import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useShownAgain } from "../src/use-shown-again";

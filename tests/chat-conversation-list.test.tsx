@@ -193,7 +193,7 @@ describe("ConversationList", () => {
       now: () => NOW,
     };
     let rerenderList: (next: ChatConversation[]) => void = () => {};
-    const onRename = vi.fn(async (id: number, title: string) => {
+    const onRename = vi.fn(async (_id: number, title: string) => {
       // The page reloads the list after the save; the renamed chat now counts as today's activity.
       await new Promise((resolve) => setTimeout(resolve, 0));
       rerenderList([{ ...list[1], title, updatedAt: at(0, 11) }, list[0]]);
