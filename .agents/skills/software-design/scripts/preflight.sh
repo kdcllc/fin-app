@@ -26,7 +26,7 @@ hash=$(
   { printf '%s\n' "$stacks"
     find . -maxdepth 4 \( -name node_modules -o -name .git -o -name bin -o -name obj -o -name .venv -o -name dist \) -prune -o -type f \
       \( -name '*.sln' -o -name '*.slnx' -o -name '*.csproj' -o -name Directory.Build.props -o -name packages.lock.json \
-         -o -name pyproject.toml -o -name 'requirements*.txt' -o -name setup.cfg -o -name poetry.lock -o -name uv.lock \
+         -o -name pyproject.toml -o -name 'requirements*.txt' -o -name .importlinter -o -name setup.cfg -o -name poetry.lock -o -name uv.lock \
          -o -name package.json -o -name package-lock.json -o -name pnpm-lock.yaml -o -name yarn.lock -o -name 'tsconfig*.json' \) -print 2>/dev/null \
       | LC_ALL=C sort | while IFS= read -r f; do printf '%s\n' "$f"; cat "$f" 2>/dev/null; done
   } | cksum | tr -s ' ' '-' | sed 's/-[0-9]*$//'
@@ -42,8 +42,13 @@ need() { # tool hint
 for s in $stacks; do
   case "$s" in
     dotnet) need dotnet "install the .NET SDK: https://dot.net" ;;
-    python) need python3 "install Python 3"; need ruff "pip install ruff"; need pyright "pip install pyright" ;;
-    typescript) need node "install Node.js"; need npx "install Node.js (ships npx)" ;;
+    python) need python3 "install Python 3"; need ruff "pip install ruff"; need pyright "pip install pyright"
+      [ -f .importlinter ] && need lint-imports "pip install import-linter" ;;
+    typescript)
+      # reason: library path is resolved at run time
+      # shellcheck disable=SC1091
+      . "$here/stacks/typescript.sh" && sd_ts_node_probe # nvm / fnm / volta
+      need node "install Node.js"; need npx "install Node.js (ships npx)" ;;
   esac
 done
 

@@ -75,10 +75,11 @@ Decision gate: multiple approaches → present tradeoffs and **wait**.
 | Layer touched | Skills | Rule files to cite |
 |---------------|--------|---------------------|
 | SQLite schema/migrations (src-tauri/migrations) | `gnucash-data-model` (when GnuCash data is involved); `src/core/README.md` | — |
-| TypeScript core (src/core) | `tdd`; `vitest` for tests; `typescript-advanced-types` (complex type logic only); `src/core/README.md` | `.claude/rules/typescript-ui.md`; `.claude/rules/tests.md` for tests |
-| Rust commands (src-tauri/src) | `gnucash-data-model` (MANDATORY for any GnuCash file access); `tdd`; `tauri-v2`; `rust-best-practices`; `rust-async-patterns` (async code only) | `.claude/rules/rust-backend.md`; `.claude/rules/tests.md` for tests |
-| React UI (src/pages, src/App.tsx) | `tauri-qa-testing` (behavioral evidence capture); `vercel-react-best-practices`; `web-design-guidelines` and `ui-ux-pro-max` (new or reshaped screens only); `vitest` for tests | `.claude/rules/typescript-ui.md`; `.claude/rules/tests.md` for tests |
+| TypeScript core (src/core) | `tdd`; `vitest` for tests; `typescript-advanced-types` (complex type logic only); `codebase-design` (new or changed module interfaces); `src/core/README.md` | `.claude/rules/typescript-ui.md`; `.claude/rules/tests.md` for tests |
+| Rust commands (src-tauri/src) | `gnucash-data-model` (MANDATORY for any GnuCash file access); `tdd`; `tauri-v2`; `rust-best-practices`; `rust-testing` for tests; `rust-async-patterns` (async code only) | `.claude/rules/rust-backend.md`; `.claude/rules/tests.md` for tests |
+| React UI and any UX work (src/pages, src/components, src/shell, src/styles, src/help, src/App.tsx, any change to what a user sees or does) | ALL MANDATORY in every UX task package, whatever the size of the change: `frontend-design` and `ui-ux-pro-max` (layout, typography, color, charts; reuse `src/styles/tokens.css`); `web-design-guidelines` (review the changed UI before reporting); `accessibility` (WCAG 2.2: keyboard, focus, labels, contrast); `vercel-react-best-practices`; `tauri-qa-testing` (behavioral evidence); `vitest` for tests. The task evaluator checks the report names each one and how it applied | `.claude/rules/ux.md`; `.claude/rules/typescript-ui.md`; `.claude/rules/tests.md` for tests |
 | CI workflows (.github/workflows) | `github-actions-hardening` | — |
+| Cross-cutting | `diagnosing-bugs` (bug-fix tasks and diagnostician); `domain-modeling` (new domain terms or ADRs); `grill-me` (optional, Phase 1 on a fuzzy design); `software-design` (only when the goal adds or fixes design gates, ask first) | — |
 
 Plus the `gnucash-data-model` skill + the ground-truth doc (docs/RESEARCH.md) for any domain task.
 

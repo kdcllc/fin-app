@@ -15,8 +15,8 @@
       "sourceType": "github"
     },
     "autonomous-parallel-delivery": {
-      "commit": "d7f8ce6479e3c0799ac2d536970d9dafe8b43e3e",
-      "computedHash": "3363a7e957528c4cb2660c2015a285a9596bf9458a0db75ec925414a667228c9",
+      "commit": "3ac4228b3567b264e974bf282a15f0c0d5a9d22a",
+      "computedHash": "35c08a00497a4c023de66e2d3a554f90b59450019cc271406a34e5d3a0d0628a",
       "skillPath": "skills/autonomous-parallel-delivery/SKILL.md",
       "source": "kdcllc/skills",
       "sourceType": "github"
@@ -28,12 +28,6 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
-    "design-an-interface": {
-      "computedHash": "",
-      "skillPath": "skills/deprecated/design-an-interface/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
     "diagnosing-bugs": {
       "commit": "bbadaa631c37af594e5a05c9cefacd9956136b18",
       "computedHash": "87c78ae966e591f9ceb177789cc5cc9de69277cd26679ffd36ca5300f430d513",
@@ -42,8 +36,8 @@
       "sourceType": "github"
     },
     "domain-modeling": {
-      "commit": "bbadaa631c37af594e5a05c9cefacd9956136b18",
-      "computedHash": "7d4453f798d7785c945972abe0871493caf884fa3ee82725cc71e783de6176ea",
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "computedHash": "e528181cc3ef908ba6267c47ec9877d4ac904fa5e74e7fdd106d4b067a687116",
       "skillPath": "skills/engineering/domain-modeling/SKILL.md",
       "source": "mattpocock/skills",
       "sourceType": "github"
@@ -70,21 +64,15 @@
       "sourceType": "github"
     },
     "implement": {
-      "commit": "bbadaa631c37af594e5a05c9cefacd9956136b18",
-      "computedHash": "560465496ad0669329993bfdd0604e5c93b5c2446309a76f486040010b063908",
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "computedHash": "1404da6071a7fbce0cc37fcb035339f9181bb421d9c5751c3d59259389e21558",
       "skillPath": "skills/engineering/implement/SKILL.md",
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
-    "qa": {
-      "computedHash": "",
-      "skillPath": "skills/deprecated/qa/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github"
-    },
     "rust-async-patterns": {
-      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
-      "computedHash": "286b73077a434af5844dd480e5b98026bea5b31fcfafce3c04405a7392331601",
+      "commit": "6bd882757248cbe78282d8625b61fec169bf3045",
+      "computedHash": "52c7c67b98b153f52f6a1731b29962c139fe6f721954dc4c105cc245aa757c7d",
       "skillPath": "plugins/systems-programming/skills/rust-async-patterns/SKILL.md",
       "source": "wshobson/agents",
       "sourceType": "github"
@@ -104,15 +92,15 @@
       "sourceType": "github"
     },
     "setup-ts-deep-modules": {
-      "commit": "bbadaa631c37af594e5a05c9cefacd9956136b18",
-      "computedHash": "8a3136caaea8fa439521917a624496769eba40cf8c59f62b4113a0dc916288a3",
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "computedHash": "db1f7951906bd93cef6fc2ce27158c8091f479fdd85ce306173c3e91f926b352",
       "skillPath": "skills/in-progress/setup-ts-deep-modules/SKILL.md",
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
     "software-design": {
-      "commit": "05b05636d83e16ef265e231bd2140aaebb3c063f",
-      "computedHash": "d0e6f761af2b259ffe16a0930a371d2615ecf86d30fd74b61a80feae14762c5a",
+      "commit": "3ac4228b3567b264e974bf282a15f0c0d5a9d22a",
+      "computedHash": "3b5f14638fee5968e6e13c31eb722f7360b8ca5bc8329de5734ec8caab806fb1",
       "skillPath": "skills/software-design/SKILL.md",
       "source": "kdcllc/skills",
       "sourceType": "github"
@@ -125,29 +113,29 @@
       "sourceType": "github"
     },
     "tdd": {
-      "commit": "bbadaa631c37af594e5a05c9cefacd9956136b18",
-      "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c",
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "computedHash": "bffd3030bb0bf970d839dbff3e643492a45932d2a33e61edc8f193f4f69159a1",
       "skillPath": "skills/engineering/tdd/SKILL.md",
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
     "typescript-advanced-types": {
-      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
-      "computedHash": "4ec5abb7c8d48abd6dfea0c4acd9816b5e114ac4c8da9be0fdac68bed92e9abf",
+      "commit": "6bd882757248cbe78282d8625b61fec169bf3045",
+      "computedHash": "b5d0037172e60e7a98f18d6689e0059f247e46fc8e3f75333f5dee1042eb6b81",
       "skillPath": "plugins/javascript-typescript/skills/typescript-advanced-types/SKILL.md",
       "source": "wshobson/agents",
       "sourceType": "github"
     },
     "ui-ux-pro-max": {
-      "commit": "ad81b313fe9708039bde40a286605540bab736e9",
-      "computedHash": "608f852279c8d796c1e59ddb5a020c1d4f50918d4fea47fe0a8bc6571729cf59",
+      "commit": "c5bf3c9af7498dd38ffc0cf74b3c244208d42ea6",
+      "computedHash": "c0ef2d65d90faebbd6e7a6b2a3a0345f88c514d0e457f055dcafe3b90755c89c",
       "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
       "source": "nextlevelbuilder/ui-ux-pro-max-skill",
       "sourceType": "github"
     },
     "vercel-react-best-practices": {
-      "commit": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
-      "computedHash": "7991ed4fbecdac23f47c1a40c243e00a212a9e7f3604db93959b3ae11dffe299",
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5b2570ca07db182833ba721f0f2c4482370a91a2d4b494050c3388fb8efe6a05",
       "skillPath": "skills/react-best-practices/SKILL.md",
       "source": "vercel-labs/agent-skills",
       "sourceType": "github"

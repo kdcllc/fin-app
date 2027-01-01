@@ -2,13 +2,15 @@
 # detect.sh [--write] [root] - print the software-design profile (contract section 1) as JSON.
 # Bash 3.2 + POSIX tools only; no jq. --write also writes <root>/design/profile.json.
 set -u
+SD_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 write=0
 root=""
 for a in "$@"; do
   case "$a" in
     --write) write=1 ;;
-    *) root="$a" ;;
+    *) if [ -n "$root" ]; then echo "usage: detect.sh [--write] [root] (got more than one root)" >&2; exit 1; fi
+       root="$a" ;;
   esac
 done
 [ -n "$root" ] || root="."
@@ -33,6 +35,7 @@ for n in 2 3 4 5 6 7 8 11 12 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 
   ctl_sed="$ctl_sed -e s/$(printf "\\$(printf %03o "$n")")/\\\\u$(printf %04x "$n")/g"
 done
 jesc() {
+  # reason: intentional word splitting of ctl_sed, a trusted list of sed -e arguments
   # shellcheck disable=SC2086
   printf '%s' "$1" | tr '\n' '\001' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
     -e "s/$(printf '\001')/\\\\n/g" -e "s/$(printf '\t')/\\\\t/g" -e "s/$(printf '\r')/\\\\r/g" \
@@ -40,10 +43,10 @@ jesc() {
 }
 
 has_dotnet=0; has_python=0; has_ts_pkg=0; has_ts_cfg=0
-unsup=""; signals=""
+unsup=""
 sig_dotnet=""; sig_python=""; sig_pkg=""; sig_cfg=""; sig_unsup=""; sig_host=""
 monorepo=false
-dirs=""; dn_sln=0; dn_dirs=""
+dirs=""; dn_sln=0; dn_dirs=""; dn_slns=""; dn_projs=""
 host_rank=99; host_val="unknown"
 
 add_unsup() { case " $unsup " in *" $1 "*) ;; *) unsup="$unsup $1" ;; esac; }
@@ -63,9 +66,9 @@ while IFS= read -r fp; do
     *.sln|*.slnx|*.csproj|Directory.Build.props)
       has_dotnet=1; sig_dotnet="$sig_dotnet$fp$nl"
       case "$b" in
-        *.sln|*.slnx) dn_sln=$((dn_sln+1)) ;;
+        *.sln|*.slnx) dn_sln=$((dn_sln+1)); dn_slns="$dn_slns$f$nl" ;;
         Directory.Build.props) ;;
-        *) d=$(dirname "$fp"); case "$nl$dn_dirs" in *"$nl$d$nl"*) ;; *) dn_dirs="$dn_dirs$d$nl" ;; esac ;;
+        *) dn_projs="$dn_projs$f$nl" ;;
       esac ;;
     pyproject.toml|requirements*.txt|setup.cfg)
       has_python=1; sig_python="$sig_python$fp$nl"; add_dir "$fp" ;;
@@ -137,10 +140,46 @@ fi
 
 # monorepo: more than one project dir, or more than one stack manifest family
 nstacks=0
-for s in $stacks $unsup; do nstacks=$((nstacks+1)); done
+for _ in $stacks $unsup; do nstacks=$((nstacks+1)); done
 ndirs=$(printf '%s' "$dirs" | grep -c .)
-# a solution and the projects it lists are one root; without a solution each project dir is a root
-if [ "$dn_sln" -gt 0 ]; then ndirs=$((ndirs+dn_sln)); else ndirs=$((ndirs+$(printf '%s' "$dn_dirs" | grep -c .))); fi
+# a solution and the projects it lists are one root; a .csproj no solution lists adds its own root
+norm_path() { # a/b/../c -> a/c
+  np=""; oldifs=$IFS; IFS=/
+  for seg in $1; do
+    case "$seg" in
+      "" | .) ;;
+      ..) case "$np" in */*) np=${np%/*} ;; *) np="" ;; esac ;;
+      *) np="$np${np:+/}$seg" ;;
+    esac
+  done
+  IFS=$oldifs; printf '%s' "$np"
+}
+dn_listed="$nl"
+while IFS= read -r sf; do
+  [ -n "$sf" ] || continue
+  sdir=$(dirname "$sf")
+  case "$sf" in
+    *.slnx) entries=$(sed -n 's/.*<Project[^>]*Path="\([^"]*\)".*/\1/p' "$sf" 2>/dev/null) ;;
+    *) entries=$(sed -n 's/^Project([^)]*)[[:space:]]*=[[:space:]]*"[^"]*"[[:space:]]*,[[:space:]]*"\([^"]*\)".*/\1/p' "$sf" 2>/dev/null) ;;
+  esac
+  while IFS= read -r e; do
+    e=$(printf '%s' "$e" | tr -d '\r' | tr '\\' '/')
+    case "$e" in *.csproj) ;; *) continue ;; esac
+    dn_listed="$dn_listed$(norm_path "$sdir/$e")$nl"
+  done <<EOT
+$entries
+EOT
+done <<EOT
+$dn_slns
+EOT
+while IFS= read -r pf; do
+  [ -n "$pf" ] || continue
+  case "$dn_listed" in *"$nl$(norm_path "$pf")$nl"*) continue ;; esac
+  d=$(dirname "$pf"); case "$nl$dn_dirs" in *"$nl$d$nl"*) ;; *) dn_dirs="$dn_dirs$d$nl" ;; esac
+done <<EOT
+$dn_projs
+EOT
+ndirs=$((ndirs+dn_sln+$(printf '%s' "$dn_dirs" | grep -c .)))
 [ "$nstacks" -gt 1 ] && monorepo=true
 [ "$ndirs" -gt 1 ] && monorepo=true
 
@@ -167,5 +206,12 @@ json=$(printf '{"stacks":%s,"unsupported":%s,"hosting":"%s","mode":"%s","signals
 printf '%s\n' "$json"
 if [ "$write" = 1 ]; then
   mkdir -p design 2>/dev/null && printf '%s\n' "$json" > design/profile.json
+  # design/layout.txt: written from the layout proposal only when absent, never overwritten.
+  if [ ! -e design/layout.txt ] && [ -f "$SD_DIR/layout.sh" ]; then
+    prop="$(bash "$SD_DIR/layout.sh" detect . 2>/dev/null)"
+    if [ -n "$prop" ] && printf '%s\n' "$prop" > design/layout.txt; then
+      echo "wrote: design/layout.txt" >&2
+    fi
+  fi
 fi
 exit 0

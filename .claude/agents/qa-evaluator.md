@@ -37,6 +37,7 @@ Apply the criteria in `.claude/skills/qa-criteria/SKILL.md`.
 - Tauri desktop UI (the only user-facing surface) — evidence per the `tauri-qa-testing`
   skill: dev-server output, screenshots of the affected views captured via the Vite dev URL,
   browser console logs, and direct SQLite verification of the app database state
+- UX review lens for the affected views: the `web-design-guidelines` and `accessibility` skills (WCAG 2.2 keyboard, focus, labels, contrast) and the `ui-ux-pro-max` guidance
 
 ## Auto-fail triggers
 
