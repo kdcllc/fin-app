@@ -211,3 +211,74 @@ describe("gainAssignments, gainYears and accountBalancesAt", () => {
     expect(await q.accountBalancesAt([])).toEqual([]);
   });
 });
+
+describe("income and fee recognition and cumulative balances", () => {
+  it("does not count income booked under the Investments tree as an external flow (IR-F2)", async () => {
+    t = openTestDb({ newBook: true, modules: ["investments"] });
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    await recordDividend(t.repos, {
+      date: "2025-03-01",
+      accountId: b.account.id,
+      amountCents: 1_000,
+    });
+    const incomeRoot = (await t.repos.ledger.getSystemAccount("root_income"))!;
+    const all = await t.repos.ledger.listAccounts();
+    const investments = all.find((a) => a.parent_id === incomeRoot.id && a.name === "Investments")!;
+    const odd = await t.repos.ledger.insertAccount({
+      name: "Royalty Payout",
+      type: "INCOME",
+      parent_id: investments.id,
+    });
+    await t.repos.ledger.insertTransaction({
+      date: "2025-04-01",
+      memo: "Sample",
+      splits: [
+        { account_id: b.cash.id, amount_cents: 2_500 },
+        { account_id: odd.id, amount_cents: -2_500 },
+      ],
+    });
+    const flows = await t.repos.investmentReports.brokerageCashFlows({
+      from: "2025-01-01",
+      to: "2025-12-31",
+    });
+    expect(flows).toEqual([]);
+  });
+
+  it("returns running balances per date in one pass (IR-F3)", async () => {
+    t = openTestDb({ newBook: true, modules: ["investments"] });
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const bank = await plainAccount("Sample Checking");
+    for (const [date, cents] of [
+      ["2025-01-10", 100_000],
+      ["2025-02-10", 50_000],
+      ["2025-03-10", -30_000],
+    ] as const) {
+      await recordCashTransfer(t.repos, {
+        date,
+        investmentAccountId: b.account.id,
+        counterAccountId: bank,
+        amount_cents: cents,
+      });
+    }
+    const rows = await t.repos.investmentReports.accountBalancesAt([
+      "2025-03-31",
+      "2025-01-31",
+      "2025-02-28",
+    ]);
+    const cash = rows
+      .filter((r) => r.account_id === b.cash.id)
+      .map((r) => [r.date, r.balance_cents]);
+    expect(cash).toEqual([
+      ["2025-01-31", 100_000],
+      ["2025-02-28", 150_000],
+      ["2025-03-31", 120_000],
+    ]);
+    expect(rows.find((r) => r.date === "2025-01-05")).toBeUndefined();
+  });
+});

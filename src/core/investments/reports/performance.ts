@@ -34,15 +34,39 @@ function minusYears(date: string, years: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Annualized money-weighted return of dated flows (cents, signed), or null when undefined. */
-export function xirr(flows: { date: string; cents: number }[]): number | null {
+export interface XirrResult {
+  rate: number | null;
+  /** Why `rate` is null: flows lack both signs (or one day), or the solver failed. */
+  reason?: "no_sign_change" | "did_not_converge";
+  /** True when the dated flows change sign more than once, so other rates may also fit. */
+  multipleRates: boolean;
+}
+
+/** Number of sign changes in the flows, taken in date order (same-day flows netted). */
+function signChanges(flows: { date: string; cents: number }[]): number {
+  const byDate = new Map<string, number>();
+  for (const f of flows) byDate.set(f.date, (byDate.get(f.date) ?? 0) + f.cents);
+  const signs = [...byDate]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([, c]) => Math.sign(c))
+    .filter((x) => x !== 0);
+  let changes = 0;
+  for (let i = 1; i < signs.length; i++) if (signs[i] !== signs[i - 1]) changes += 1;
+  return changes;
+}
+
+/** XIRR with the reason a rate is missing and whether several rates could fit. */
+export function xirrDetailed(flows: { date: string; cents: number }[]): XirrResult {
   const items = flows.filter((f) => f.cents !== 0);
-  if (!items.some((f) => f.cents > 0) || !items.some((f) => f.cents < 0)) return null;
+  const multipleRates = signChanges(items) > 1;
+  const none: XirrResult = { rate: null, reason: "no_sign_change", multipleRates };
+  if (!items.some((f) => f.cents > 0) || !items.some((f) => f.cents < 0)) return none;
   const days = items.map((f) => dayNumber(f.date));
   const first = Math.min(...days);
-  if (Math.max(...days) === first) return null;
+  if (Math.max(...days) === first) return none;
   const t = days.map((d) => (d - first) / 365);
   const amounts = items.map((f) => f.cents);
+  const failed: XirrResult = { rate: null, reason: "did_not_converge", multipleRates };
 
   const value = (r: number): number => {
     let sum = 0;
@@ -64,7 +88,7 @@ export function xirr(flows: { date: string; cents: number }[]): number | null {
     if (!Number.isFinite(d) || d === 0) break;
     const next = r - value(r) / d;
     if (!Number.isFinite(next) || next <= LOW || next >= HIGH) break;
-    if (Math.abs(next - r) < TOLERANCE) return next;
+    if (Math.abs(next - r) < TOLERANCE) return { rate: next, multipleRates };
     r = next;
   }
 
@@ -73,18 +97,23 @@ export function xirr(flows: { date: string; cents: number }[]): number | null {
   let hi = HIGH;
   let fLo = value(lo);
   const fHi = value(hi);
-  if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) return null;
+  if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) return failed;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     const mid = (lo + hi) / 2;
     const fMid = value(mid);
-    if (fMid === 0 || (hi - lo) / 2 < TOLERANCE) return mid;
+    if (fMid === 0 || (hi - lo) / 2 < TOLERANCE) return { rate: mid, multipleRates };
     if (fLo * fMid < 0) hi = mid;
     else {
       lo = mid;
       fLo = fMid;
     }
   }
-  return null;
+  return failed;
+}
+
+/** Annualized money-weighted return of dated flows (cents, signed), or null when undefined. */
+export function xirr(flows: { date: string; cents: number }[]): number | null {
+  return xirrDetailed(flows).rate;
 }
 
 interface Flow {
@@ -132,9 +161,11 @@ function buildRow(
     row.reason = "under 30 days";
     return row;
   }
-  const rate = xirr(dated);
-  if (rate === null) row.reason = "no sign change";
-  else row.xirr = rate;
+  const result = xirrDetailed(dated);
+  if (result.multipleRates) row.note = "multiple_rates_possible";
+  if (result.rate === null) {
+    row.reason = result.reason === "did_not_converge" ? "did_not_converge" : "no_sign_change";
+  } else row.xirr = result.rate;
   return row;
 }
 
@@ -157,8 +188,14 @@ export async function performance(
     from: start === null ? "0000-01-01" : addDays(start, 1),
     to: today,
   });
-  const startValued = start === null ? [] : await valueHoldingsAt(repos, start);
-  const endValued = await valueHoldingsAt(repos, today);
+  // Rule (IR-F16): "all" counts only what sits under a brokerage. A holding with no brokerage
+  // has no cash flows in this report, so including its value would inflate XIRR; it is left
+  // out of both the values and the flags.
+  const brokerageSet = new Set(brokerageIds);
+  const underBrokerage = (rows: ValuedHolding[]) =>
+    rows.filter((r) => r.brokerageId !== null && brokerageSet.has(r.brokerageId));
+  const startValued = start === null ? [] : underBrokerage(await valueHoldingsAt(repos, start));
+  const endValued = underBrokerage(await valueHoldingsAt(repos, today));
 
   const flags: ReportFlag[] = [];
   const seen = new Set<string>();

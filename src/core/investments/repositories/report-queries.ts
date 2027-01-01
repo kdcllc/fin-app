@@ -1,7 +1,6 @@
 /** Read-only SQL for the investment reports (capital gains, net worth, performance). */
 import type { Database } from "../../db";
 import type { SqlValue } from "../../db";
-import { INVESTMENT_FEES_PATH, INVESTMENT_INCOME_PATHS } from "../investments";
 import type { InvestmentAccountKind, InvestmentTaxTreatment } from "../investment-types";
 
 export interface GainAssignmentRow {
@@ -30,6 +29,15 @@ export interface AccountBalanceAtRow {
   balance_cents: number;
 }
 
+/** Units and remaining cost of one holding account, cumulative to a date. */
+export interface HoldingTotalAtRow {
+  account_id: number;
+  date: string;
+  /** Scaled units. */
+  quantity: number;
+  cost_cents: number;
+}
+
 export interface BrokerageCashFlowRow {
   date: string;
   brokerage_id: number;
@@ -45,6 +53,8 @@ export interface InvestmentReportsRepo {
   gainYears(): Promise<number[]>;
   /** Raw balance of every account with splits on or before each date. */
   accountBalancesAt(dates: string[]): Promise<AccountBalanceAtRow[]>;
+  /** Units and cost of every holding account with splits on or before each date. */
+  holdingTotalsAt(dates: string[]): Promise<HoldingTotalAtRow[]>;
   /** External money moved into (+) or out of (-) each brokerage, per transaction. */
   brokerageCashFlows(opts: {
     brokerageIds?: number[];
@@ -62,28 +72,80 @@ interface AccountNode {
 }
 
 export function createInvestmentReportsRepo(db: Database): InvestmentReportsRepo {
-  /** Ids of the investment income and fee accounts that exist (never external flows). */
+  /**
+   * Ids of the investment income and fee accounts (never external flows): the "Investments"
+   * node under the income root and the "Investment Fees" node under the expense root, each
+   * with every account below it (the roots are found by system role; the two nodes by name directly under them). Employer
+   * contributions sit under "Investments" too, but they are money in from outside.
+   */
   async function incomeAndFeeIds(): Promise<number[]> {
     const accounts = await db.select<AccountNode>(
       "SELECT id, name, parent_id, system_role, archived FROM accounts",
     );
-    const find = (role: string, path: readonly string[]): number | null => {
-      let parent = accounts.find((a) => a.system_role === role);
-      for (const name of path) {
-        if (parent === undefined) return null;
-        const id: number = parent.id;
-        parent = accounts.find((a) => a.parent_id === id && a.name === name && a.archived === 0);
+    const roots = new Map<string, string>([
+      ["root_income", "Investments"],
+      ["root_expense", "Investment Fees"],
+    ]);
+    const ids = new Set<number>();
+    const queue: AccountNode[] = [];
+    for (const [role, name] of roots) {
+      const root = accounts.find((a) => a.system_role === role);
+      if (root === undefined) continue;
+      for (const a of accounts) {
+        if (a.parent_id === root.id && a.name === name) queue.push(a);
       }
-      return parent?.id ?? null;
-    };
-    const ids: number[] = [];
-    for (const path of Object.values(INVESTMENT_INCOME_PATHS)) {
-      const id = find("root_income", path);
-      if (id !== null) ids.push(id);
     }
-    const fees = find("root_expense", INVESTMENT_FEES_PATH);
-    if (fees !== null) ids.push(fees);
-    return ids;
+    for (let i = 0; i < queue.length; i += 1) {
+      const node = queue[i]!;
+      if (ids.has(node.id)) continue;
+      if (node.name === "Employer Contributions") continue;
+      ids.add(node.id);
+      queue.push(...accounts.filter((a) => a.parent_id === node.id));
+    }
+    return [...ids];
+  }
+
+  /** Daily per-account sums on or before the last date, as running totals at each date. */
+  async function cumulative(
+    dates: string[],
+    onlyHoldings: boolean,
+  ): Promise<{ account_id: number; date: string; cents: number; quantity: number }[]> {
+    if (dates.length === 0) return [];
+    const sorted = [...new Set(dates)].sort();
+    const daily = await db.select<{
+      account_id: number;
+      date: string;
+      cents: number;
+      quantity: number;
+    }>(
+      `SELECT s.account_id, t.date, SUM(s.amount_cents) AS cents,
+              COALESCE(SUM(s.quantity), 0) AS quantity
+       FROM splits s
+       JOIN transactions t ON t.id = s.transaction_id
+       WHERE t.date <= ?
+         ${onlyHoldings ? "AND s.account_id IN (SELECT id FROM accounts WHERE commodity_id IS NOT NULL)" : ""}
+       GROUP BY s.account_id, t.date
+       ORDER BY t.date, s.account_id`,
+      [sorted[sorted.length - 1]!],
+    );
+    const running = new Map<number, { cents: number; quantity: number }>();
+    const out: { account_id: number; date: string; cents: number; quantity: number }[] = [];
+    let next = 0;
+    for (const date of sorted) {
+      while (next < daily.length && daily[next]!.date <= date) {
+        const row = daily[next]!;
+        const cur = running.get(row.account_id) ?? { cents: 0, quantity: 0 };
+        cur.cents += row.cents;
+        cur.quantity += row.quantity;
+        running.set(row.account_id, cur);
+        next += 1;
+      }
+      for (const id of [...running.keys()].sort((a, b) => a - b)) {
+        const cur = running.get(id)!;
+        out.push({ account_id: id, date, cents: cur.cents, quantity: cur.quantity });
+      }
+    }
+    return out;
   }
 
   return {
@@ -119,18 +181,18 @@ export function createInvestmentReportsRepo(db: Database): InvestmentReportsRepo
     },
 
     async accountBalancesAt(dates) {
-      if (dates.length === 0) return [];
-      const values = dates.map(() => "(?)").join(", ");
-      return db.select<AccountBalanceAtRow>(
-        `WITH d(date) AS (VALUES ${values})
-         SELECT s.account_id, d.date, COALESCE(SUM(s.amount_cents), 0) AS balance_cents
-         FROM d
-         JOIN transactions t ON t.date <= d.date
-         JOIN splits s ON s.transaction_id = t.id
-         GROUP BY s.account_id, d.date
-         ORDER BY d.date, s.account_id`,
-        dates,
-      );
+      const rows = await cumulative(dates, false);
+      return rows.map((r) => ({ account_id: r.account_id, date: r.date, balance_cents: r.cents }));
+    },
+
+    async holdingTotalsAt(dates) {
+      const rows = await cumulative(dates, true);
+      return rows.map((r) => ({
+        account_id: r.account_id,
+        date: r.date,
+        quantity: r.quantity,
+        cost_cents: r.cents,
+      }));
     },
 
     async brokerageCashFlows({ brokerageIds, from, to }) {

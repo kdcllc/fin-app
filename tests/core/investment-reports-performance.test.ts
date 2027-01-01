@@ -9,6 +9,7 @@ import {
   recordDividend,
   xirr,
 } from "../../src/core";
+import { xirrDetailed } from "../../src/core/investments/reports/performance";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 const SH = 1_000_000;
@@ -186,5 +187,132 @@ describe("performance", () => {
     expect(all.start_value_cents).toBe(101_000);
     expect(all.reason).toBe("under 30 days");
     expect(report.flags.length).toBeGreaterThan(0);
+  });
+});
+
+describe("xirr reasons reach the report row", () => {
+  it("carries did_not_converge as a machine code on the row", async () => {
+    t = openTestDb({ newBook: true, modules: ["investments"] });
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    const chk = await checking();
+    await recordCashTransfer(t.repos, {
+      date: "2025-01-02",
+      investmentAccountId: b.account.id,
+      counterAccountId: chk,
+      amount_cents: 1,
+    });
+    await recordDividend(t.repos, {
+      date: "2025-06-01",
+      accountId: b.account.id,
+      amountCents: 100_000_000,
+    });
+    const report = await performance(t.repos, { period: "all", today: "2026-01-02" });
+    const all = report.rows.find((r) => r.scope === "all")!;
+    expect(all.xirr).toBeNull();
+    expect(all.reason).toBe("did_not_converge");
+  });
+});
+
+describe("xirr reasons and edge cases (IR-F10)", () => {
+  it("reports no_sign_change and did_not_converge as different reasons", () => {
+    const none = xirrDetailed([
+      { date: "2025-01-01", cents: -100_000 },
+      { date: "2026-01-01", cents: -50_000 },
+    ]);
+    expect(none).toMatchObject({ rate: null, reason: "no_sign_change" });
+    // Roots lie beyond the bracket [-0.9999, 10]: 1,000,000 out for 1 in, a year later.
+    const far = xirrDetailed([
+      { date: "2025-01-01", cents: -1 },
+      { date: "2026-01-01", cents: 100_000_000 },
+    ]);
+    expect(far).toMatchObject({ rate: null, reason: "did_not_converge" });
+  });
+
+  it("flags multiple possible rates when the flows change sign twice", () => {
+    const flows = [
+      { date: "2025-01-01", cents: -100_000 },
+      { date: "2025-07-01", cents: 230_000 },
+      { date: "2026-01-01", cents: -132_000 },
+    ];
+    expect(xirrDetailed(flows).multipleRates).toBe(true);
+    expect(
+      xirrDetailed([
+        { date: "2025-01-01", cents: -100_000 },
+        { date: "2026-01-01", cents: 110_000 },
+      ]).multipleRates,
+    ).toBe(false);
+  });
+
+  it("copies both onto the report row", async () => {
+    const { b, chk } = await scenario();
+    await recordCashTransfer(t.repos, {
+      date: "2025-07-02",
+      investmentAccountId: b.account.id,
+      counterAccountId: chk,
+      amount_cents: -11_000,
+    });
+    await recordCashTransfer(t.repos, {
+      date: "2025-09-02",
+      investmentAccountId: b.account.id,
+      counterAccountId: chk,
+      amount_cents: 20_000,
+    });
+    const all = (await performance(t.repos, { period: "all", today: "2026-01-02" })).rows.find(
+      (r) => r.scope === "all",
+    )!;
+    // Deposit in, withdrawal out, deposit in, final value out: three sign changes.
+    expect(all.note).toBe("multiple_rates_possible");
+  });
+
+  it("solves one-year and three-year windows across Feb 29", () => {
+    const oneYear = xirr([
+      { date: "2024-02-29", cents: -100_000 },
+      { date: "2025-02-28", cents: 110_000 },
+    ]);
+    // 365 days between the dates: exactly 10%.
+    expect(Math.abs(oneYear! - 0.1)).toBeLessThan(1e-9);
+    const threeYear = xirr([
+      { date: "2024-02-29", cents: -100_000 },
+      { date: "2027-02-28", cents: 133_100 },
+    ]);
+    // 1095 days = 3 x 365: 10% a year.
+    expect(Math.abs(threeYear! - 0.1)).toBeLessThan(1e-9);
+  });
+});
+
+describe("performance scope (IR-F16)", () => {
+  it("leaves holdings without a brokerage out of the overall end value", async () => {
+    await scenario();
+    // A holding account outside any brokerage, with a price that would inflate XIRR.
+    const root = (await t.repos.ledger.getSystemAccount("root_asset"))!;
+    const c = await t.repos.commodities.create({ kind: "stock", name: "EEE Inc", symbol: "EEE" });
+    const loose = await t.repos.ledger.insertAccount({
+      name: "Loose EEE",
+      type: "ASSET",
+      parent_id: root.id,
+      commodity_id: c.id,
+    });
+    const equity = (await t.repos.ledger.getSystemAccount("opening_balances"))!;
+    await t.repos.ledger.insertTransaction({
+      date: "2025-01-03",
+      memo: "Sample",
+      splits: [
+        { account_id: loose.id, amount_cents: 50_000, quantity: 10 * SH },
+        { account_id: equity.id, amount_cents: -50_000 },
+      ],
+    });
+    await t.repos.prices.upsert({
+      commodity_id: c.id,
+      date: "2026-01-02",
+      price: 1_000 * SH,
+      source: "manual",
+    });
+    const all = (await performance(t.repos, { period: "all", today: "2026-01-02" })).rows.find(
+      (r) => r.scope === "all",
+    )!;
+    expect(all.end_value_cents).toBe(121_000);
   });
 });

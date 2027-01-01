@@ -183,3 +183,37 @@ describe("reportCsv", () => {
     expect(csv).toBe('\uFEFFA,B\r\n"x,""y""",2\r\n');
   });
 });
+
+describe("valueHoldingsAt account filter (IR-F1)", () => {
+  it("keeps the Cash row when the filter is an ancestor of the brokerage", async () => {
+    t = openTestDb({ newBook: true, modules: ["investments"] });
+    const b = await createBrokerageAccount(t.repos, {
+      name: "Sample Brokerage",
+      kind: "brokerage",
+    });
+    await recordCashTransfer(t.repos, {
+      date: "2025-01-02",
+      investmentAccountId: b.account.id,
+      counterAccountId: await checking(),
+      amount_cents: 70_000,
+    });
+    const root = (await t.repos.ledger.getSystemAccount("root_asset"))!;
+    for (const filter of [root.id, b.account.id, b.cash.id]) {
+      const rows = await valueHoldingsAt(t.repos, "2025-06-30", { accountId: filter });
+      expect(rows.filter((r) => r.assetType === "cash").map((r) => r.valueCents)).toEqual([70_000]);
+    }
+    const checkingId = await checking2();
+    expect(await valueHoldingsAt(t.repos, "2025-06-30", { accountId: checkingId })).toEqual([]);
+  });
+});
+
+async function checking2(): Promise<number> {
+  const root = (await t.repos.ledger.getSystemAccount("root_asset"))!;
+  return (
+    await t.repos.ledger.insertAccount({
+      name: "Other Checking",
+      type: "ASSET",
+      parent_id: root.id,
+    })
+  ).id;
+}

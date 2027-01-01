@@ -19,8 +19,9 @@ function toRow(r: GainAssignmentRow): CapitalGainRow {
     r.commodity_symbol !== null && r.commodity_symbol !== ""
       ? r.commodity_symbol
       : r.commodity_name;
-  const retirement =
-    r.kind === "retirement" || (r.tax_treatment !== null && r.tax_treatment !== "taxable");
+  // Same rule as the postings (investments.ts `sheltered`): the stored tax treatment decides,
+  // never the account kind, so a retirement-kind account stored as taxable reports as taxable.
+  const retirement = r.tax_treatment !== null && r.tax_treatment !== "taxable";
   return {
     acquired: r.open_date,
     sold: r.sold_date,
@@ -73,6 +74,7 @@ interface CsvLine {
   cost: number;
   gain: number;
   term: string;
+  section: string;
 }
 
 const COLUMNS: CsvColumn<CsvLine>[] = [
@@ -82,24 +84,32 @@ const COLUMNS: CsvColumn<CsvLine>[] = [
   { header: "Proceeds (d)", value: (l) => formatCentsDecimal(l.proceeds) },
   { header: "Cost (e)", value: (l) => formatCentsDecimal(l.cost) },
   { header: "Gain or loss (h)", value: (l) => formatCentsDecimal(l.gain) },
-  { header: "Term", value: (l) => l.term },
+  { header: "Term (short or long)", value: (l) => l.term },
+  { header: "Section (taxable or retirement)", value: (l) => l.section },
 ];
 
-/** Form 8949 column order; short-term rows, then long-term, then retirement, with totals rows. */
+/**
+ * Form 8949 column order; short-term rows, then long-term, then retirement, with totals rows.
+ * Term keeps short or long for every row (retirement rows included); Section marks the
+ * retirement rows. The retirement total mixes terms, so its Term is empty.
+ */
 export function capitalGainsCsv(report: CapitalGainsReport): string {
-  const groups: { term: string; label: string; rows: CapitalGainRow[] }[] = [
+  const groups: { term: string; section: string; label: string; rows: CapitalGainRow[] }[] = [
     {
       term: "short",
+      section: "taxable",
       label: "Total short-term",
       rows: report.rows.filter((r) => !r.retirement && r.term === "short"),
     },
     {
       term: "long",
+      section: "taxable",
       label: "Total long-term",
       rows: report.rows.filter((r) => !r.retirement && r.term === "long"),
     },
     {
-      term: "retirement",
+      term: "",
+      section: "retirement",
       label: "Total retirement",
       rows: report.rows.filter((r) => r.retirement),
     },
@@ -114,7 +124,8 @@ export function capitalGainsCsv(report: CapitalGainsReport): string {
         proceeds: r.proceeds_cents,
         cost: r.cost_cents,
         gain: r.gain_cents,
-        term: g.term,
+        term: r.term,
+        section: g.section,
       });
     }
   }
@@ -127,6 +138,7 @@ export function capitalGainsCsv(report: CapitalGainsReport): string {
       cost: g.rows.reduce((s, r) => s + r.cost_cents, 0),
       gain: g.rows.reduce((s, r) => s + r.gain_cents, 0),
       term: g.term,
+      section: g.section,
     });
   }
   return reportCsv(lines, COLUMNS);

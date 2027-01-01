@@ -1,7 +1,8 @@
 /** Net worth over time: ledger balances with holding accounts replaced by market value. */
 import type { Repositories } from "../../index";
 import { naturalBalance } from "../../ledger";
-import { valueHoldingsAt } from "./valuation";
+import { ValidationError } from "../../errors";
+import { valueHoldingsOverDates } from "./valuation";
 import type { NetWorthPoint, NetWorthReport, ReportFlag } from "./types";
 
 function pad(n: number): string {
@@ -29,18 +30,29 @@ export function netWorthDates(months: number, endDate: string): string[] {
   return out;
 }
 
+function isIsoDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (m === null) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.toISOString().slice(0, 10) === value;
+}
+
 export async function netWorth(
   repos: Repositories,
   opts: { months?: number; endDate?: string },
 ): Promise<NetWorthReport> {
   const months = Math.max(1, Math.floor(opts.months ?? 24));
-  const dates = netWorthDates(months, opts.endDate ?? todayIso());
+  const endDate = opts.endDate ?? todayIso();
+  if (!isIsoDate(endDate)) throw new ValidationError("End date must be a valid date (YYYY-MM-DD).");
+  const dates = netWorthDates(months, endDate);
   const accounts = await repos.ledger.listAccounts();
   const balances = new Map<string, number>();
   for (const row of await repos.investmentReports.accountBalancesAt(dates)) {
     balances.set(`${row.account_id}|${row.date}`, row.balance_cents);
   }
 
+  // One cumulative read values every date (no per-date lot replay).
+  const valuedByDate = await valueHoldingsOverDates(repos, dates);
   const points: NetWorthPoint[] = [];
   const flags: ReportFlag[] = [];
   for (const date of dates) {
@@ -56,9 +68,7 @@ export async function netWorth(
       else liabilities += natural;
     }
     let flagged = 0;
-    for (const h of await valueHoldingsAt(repos, date)) {
-      // Cash rows are the ledger's own Cash accounts: already counted above.
-      if (h.commodity === null) continue;
+    for (const h of valuedByDate.get(date) ?? []) {
       assets += h.valueCents;
       if (h.flag !== "priced" && h.quantity !== 0) {
         flagged += 1;

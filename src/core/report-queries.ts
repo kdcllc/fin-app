@@ -4,9 +4,9 @@ import { ValidationError } from "./errors";
 import type { BillPayGrid } from "./payment-grid";
 import { getReportDatabase } from "./report-db-link";
 import type { Repositories } from "./index";
+import { escapeCsvField, UTF8_BOM } from "./csv-text";
 import { formatLocalIsoDate } from "./local-date";
 
-const UTF8_BOM = "\uFEFF";
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTH_HEADERS = [
   "Jan",
@@ -255,13 +255,6 @@ export function formatCentsDecimal(amountCents: number): string {
   const dollars = Math.floor(abs / 100);
   const cents = (abs % 100).toString().padStart(2, "0");
   return `${sign}${dollars}.${cents}`;
-}
-
-function escapeCsvField(value: string): string {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
 }
 
 function csvLine(fields: string[]): string {
