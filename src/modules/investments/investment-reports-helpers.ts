@@ -41,16 +41,25 @@ export function formatBp(bp: number): string {
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}%`;
 }
 
-/** An annualized rate (a fraction) to two decimals, or the reason it is missing. */
-export function rateText(xirr: number | null, reason?: string): string {
-  if (xirr !== null) return `${(xirr * 100).toFixed(2)}%`;
+/** Said after a rate when the flows change direction more than once, so other rates may also fit. */
+export const MULTIPLE_RATES_NOTE = "Other rates may also fit these cash flows";
+
+/**
+ * An annualized rate (a fraction) to two decimals, or the reason it is missing. A `note` of
+ * "multiple_rates_possible" adds a warning after the rate.
+ */
+export function rateText(xirr: number | null, reason?: string, note?: string): string {
+  const warning = note === "multiple_rates_possible" ? ` (${MULTIPLE_RATES_NOTE})` : "";
+  if (xirr !== null) return `${(xirr * 100).toFixed(2)}%${warning}`;
   switch (reason) {
     case "under 30 days":
       return "Under 30 days from the first flow: no rate";
     case "no activity":
       return "No activity in this period";
-    case "no sign change":
+    case "no_sign_change":
       return "No rate: the money only went one way";
+    case "did_not_converge":
+      return `No rate: the calculation did not settle on an answer${warning}`;
     default:
       return reason ?? "No rate";
   }
@@ -99,6 +108,6 @@ export function performanceCsv(
     { header: "Start value", value: (r) => formatCentsDecimal(r.start_value_cents) },
     { header: "End value", value: (r) => formatCentsDecimal(r.end_value_cents) },
     { header: "Net flows", value: (r) => formatCentsDecimal(r.net_flows_cents) },
-    { header: "Annualized return", value: (r) => rateText(r.xirr, r.reason) },
+    { header: "Annualized return", value: (r) => rateText(r.xirr, r.reason, r.note) },
   ]);
 }

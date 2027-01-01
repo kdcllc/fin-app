@@ -81,16 +81,23 @@ export function ImportHubPage({
   workbookProps,
   quickbooksProps,
 }: ImportHubPageProps) {
-  const { installedIds } = useInstalledModules(repos);
+  const { installedIds, loaded: modulesLoaded } = useInstalledModules(repos);
   const importers = useMemo(
     () => moduleImporters ?? moduleImportersOf(installedOnly(BUILT_IN_MODULES, installedIds)),
     [moduleImporters, installedIds],
   );
-  const hub = useImportHub({ pickPaths, sniff, detectors: importers });
+  const hub = useImportHub({
+    pickPaths,
+    sniff,
+    detectors: importers,
+    detectorsReady: moduleImporters !== undefined || modulesLoaded,
+  });
   const { setImporterBusy, refreshHistory } = hub;
   const reasonId = useId();
   const [statementAccountId, setStatementAccountId] = useState<number | null>(null);
   const [panelFor, setPanelFor] = useState<StatementAccountChoice | null>(null);
+  /** True when the file was chosen from the statement card: only then its account goes along. */
+  const [fromStatementCard, setFromStatementCard] = useState(false);
   const paramAccountId =
     typeof params?.statementAccountId === "number" ? params.statementAccountId : null;
   const [seenParams, setSeenParams] = useState<PageParams | null>(null);
@@ -152,13 +159,17 @@ export function ImportHubPage({
             onStage={hub.handleStage}
             onDone={() => hub.handleStage("done")}
             onOpenPage={(id) => onOpenPage?.(id)}
+            busy={hub.importerBusy}
+            onBusyChange={handleBusy}
           />
         );
       }
       case "statement":
         return (
           <StatementsPage
-            {...(statementAccountId !== null ? { initialAccountId: statementAccountId } : {})}
+            {...(fromStatementCard && statementAccountId !== null
+              ? { initialAccountId: statementAccountId }
+              : {})}
             {...statementsProps}
             repos={repos}
             onReconcile={onReconcile}
@@ -180,7 +191,10 @@ export function ImportHubPage({
       variant={variant}
       disabled={locked}
       aria-describedby={describedBy}
-      onClick={() => void hub.choose()}
+      onClick={() => {
+        setFromStatementCard(false);
+        void hub.choose();
+      }}
     >
       {label}
     </Button>
@@ -219,7 +233,10 @@ export function ImportHubPage({
             setStatementAccountId(a?.id ?? null);
             setPanelFor(null);
           }}
-          onImportTransactions={() => void hub.choose({ preferStatement: true })}
+          onImportTransactions={() => {
+            setFromStatementCard(true);
+            void hub.choose({ preferStatement: true });
+          }}
           onStoreOnly={(a) => setPanelFor(a)}
           disabledReason={lockReason}
         />
@@ -232,6 +249,7 @@ export function ImportHubPage({
           onImportStatement={(id) => {
             setStatementAccountId(id);
             setPanelFor(null);
+            setFromStatementCard(true);
             void hub.choose({ preferStatement: true });
           }}
         />

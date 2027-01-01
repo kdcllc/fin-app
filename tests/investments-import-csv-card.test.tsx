@@ -57,4 +57,52 @@ describe("ImportCsvMappingCard", () => {
     await user.click(screen.getByRole("button", { name: "Save mapping" }));
     expect(onSave).toHaveBeenCalledOnce();
   });
+
+  it("E9: Amount excludes fees is unchecked by default and changes the parsed amounts when ticked", async () => {
+    const feeText = [
+      "Trade Date,Action,Symbol,Description,Quantity,Fees,Amount",
+      "2024-05-01,Bought,EXA,Example Alpha,5,1.00,50.00",
+    ].join("\n");
+    const feeTable = parseCsvTable(feeText);
+    function FeeHarness() {
+      const [mapping, setMapping] = useState<InvestmentCsvMapping>(
+        guessInvestmentCsvMapping(feeTable.rows[0], feeTable.rows.slice(1)),
+      );
+      return (
+        <ImportCsvMappingCard
+          header={feeTable.rows[0]}
+          rows={feeTable.rows.slice(1)}
+          mapping={mapping}
+          onChange={setMapping}
+          onSave={() => undefined}
+        />
+      );
+    }
+    const user = userEvent.setup();
+    render(<FeeHarness />);
+    const box = screen.getByRole("checkbox", { name: "Amount excludes fees" }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    // The amount already is the net cash figure: a buy of 50.00 is -5000 cents.
+    expect(screen.getByText("-5000")).toBeTruthy();
+    await user.click(box);
+    expect(box.checked).toBe(true);
+    // Fees are charged on top: 50.00 + 1.00.
+    expect(screen.getByText("-5100")).toBeTruthy();
+  });
+
+  it("E9: a saved mapping's amountExcludesFees shows as ticked", () => {
+    const base = guessInvestmentCsvMapping(header, rows);
+    render(
+      <ImportCsvMappingCard
+        header={header}
+        rows={rows}
+        mapping={{ ...base, amountExcludesFees: true }}
+        onChange={() => undefined}
+        onSave={() => undefined}
+      />,
+    );
+    expect(
+      (screen.getByRole("checkbox", { name: "Amount excludes fees" }) as HTMLInputElement).checked,
+    ).toBe(true);
+  });
 });

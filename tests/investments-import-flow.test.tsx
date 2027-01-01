@@ -369,7 +369,7 @@ describe("investments import flows", () => {
     expect(await lotCount()).toBe(3);
   });
 
-  it("(c) a sell with no earlier buy blocks Import until it is resolved, and a second account needs a tick", async () => {
+  it("(c) a sell with no earlier buy blocks Import until it is resolved; a second account of the file is mapped and imported on its own", async () => {
     const text = ofxFile([
       ofxBuy("B1", "20240102", 10, "-260.00"),
       ofxSell("S1", "20240103", 4, "90.00", "FAKE00002"),
@@ -382,8 +382,14 @@ describe("investments import flows", () => {
       ),
     );
     await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    await createBrokerageAccount(t.repos, { name: "Second Brokerage", kind: "brokerage" });
 
     const { user } = await openHub("/samples/sell.ofx");
+    const which = await screen.findByLabelText("Account in this file");
+    expect([...(which as HTMLSelectElement).options].map((o) => o.textContent)).toEqual([
+      "Account ending 0001",
+      "Account ending 0002",
+    ]);
     await chooseAccount(user, "Sample Brokerage");
     expect(await screen.findByText("Cost basis unknown")).toBeTruthy();
     expect(importButton().disabled).toBe(true);
@@ -397,13 +403,21 @@ describe("investments import flows", () => {
     await user.click(screen.getByRole("button", { name: "Use this opening position" }));
     expect(screen.getByText(/opening position of 5 shares/)).toBeTruthy();
 
-    expect(screen.getByText("More than one account in this file")).toBeTruthy();
-    expect(screen.getAllByText(/ending 0002/).length).toBeGreaterThan(0);
-    expect(importButton().disabled).toBe(true);
-    expect(screen.getByText("Tick the box to import all lines into this account.")).toBeTruthy();
-    await user.click(screen.getByLabelText("Import all lines into this account"));
+    // No tick is needed: the other account is its own file, not folded into this one.
+    expect(screen.queryByText("More than one account in this file")).toBeNull();
     await importAndFinish(user);
     expect((await holdings(t.repos, { asOf: "2030-01-01" })).length).toBeGreaterThan(0);
+    const before = await lotCount();
+
+    await user.click(screen.getByRole("button", { name: "Import the next account" }));
+    const second = await screen.findByLabelText("Account in this file");
+    expect((second as HTMLSelectElement).value).toBe("1");
+    // Each account has its own brokerage choice: the second starts empty.
+    expect((screen.getByLabelText("Brokerage account") as HTMLSelectElement).value).toBe("");
+    await chooseAccount(user, "Second Brokerage");
+    await importAndFinish(user);
+    expect(screen.queryByRole("button", { name: "Import the next account" })).toBeNull();
+    expect(await lotCount()).toBe(before + 1);
   });
 
   it("(c) skipping the basis-unknown line also unblocks Import and writes nothing for it", async () => {
@@ -689,5 +703,139 @@ describe("the investments importer's detection", () => {
     }
     expect(detect(sniffOf("a.pdf", null))).toBeNull();
     expect(detect(sniffOf("a.xlsx", null))).toBeNull();
+  });
+});
+
+describe("investments import review (stable-0-58 task 07)", () => {
+  const CSV_TWINS = [
+    CSV_HEADER,
+    "2024-03-01,YOU BOUGHT,IWID,FAKE00001,Invented Widgets Inc,10,25.50,0,-255.00",
+    "2024-03-01,YOU BOUGHT,IWID,FAKE00001,Invented Widgets Inc,10,25.50,0,-255.00",
+  ].join("\n");
+
+  it("E2: an id-less row identical to an earlier one is flagged, and Keep both imports it as a second transaction", async () => {
+    put("/samples/twins.csv", CSV_TWINS);
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const { user } = await openHub("/samples/twins.csv");
+    await chooseAccount(user, "Sample Brokerage");
+    const keep = await screen.findByRole("checkbox", { name: /^Keep both: 2024-03-01 Buy/ });
+    expect((keep as HTMLInputElement).checked).toBe(false);
+    expect(screen.getAllByText("Already in your book").length).toBe(1);
+
+    await user.click(keep);
+    expect(screen.getByText("Kept as a second transaction")).toBeTruthy();
+    expect(screen.queryByText("Already in your book")).toBeNull();
+    await importAndFinish(user);
+    expect(await lotCount()).toBe(2);
+  });
+
+  it("E2: without Keep both the repeated row stays a flagged duplicate and only one trade is imported", async () => {
+    put("/samples/twins.csv", CSV_TWINS);
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const { user } = await openHub("/samples/twins.csv");
+    await chooseAccount(user, "Sample Brokerage");
+    await screen.findByRole("checkbox", { name: /^Keep both/ });
+    await importAndFinish(user);
+    expect(await lotCount()).toBe(1);
+  });
+
+  it("E9 + E12: the saved mapping keeps Amount excludes fees, and an unreadable saved mapping is named and ignored", async () => {
+    put("/samples/first.csv", CSV_FIRST);
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const { investmentCsvHeaderSignature, saveInvestmentCsvMapping } = await import("../src/core");
+    const signature = investmentCsvHeaderSignature(CSV_HEADER.split(","));
+    // Not a mapping at all: stored JSON that cannot be read.
+    await saveInvestmentCsvMapping(t.repos, signature, {
+      columns: "broken",
+    } as unknown as Parameters<typeof saveInvestmentCsvMapping>[2]);
+
+    const { user } = await openHub("/samples/first.csv");
+    expect(
+      await screen.findByText(/The saved column mapping for this layout could not be read/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("Using the column mapping you saved for this file layout."),
+    ).toBeNull();
+    const box = await screen.findByRole("checkbox", { name: "Amount excludes fees" });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Save mapping" }));
+    expect(await screen.findByText("Mapping saved for this file layout.")).toBeTruthy();
+    cleanup();
+
+    await openHub("/samples/first.csv");
+    expect(
+      await screen.findByText("Using the column mapping you saved for this file layout."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(
+      ((await screen.findByRole("checkbox", { name: "Amount excludes fees" })) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+  });
+
+  it("E18: while the commit runs the review inputs and Choose another file are locked", async () => {
+    put("/samples/statement.ofx", OFX_TWO_ROWS);
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const { user } = await openHub("/samples/statement.ofx");
+    await chooseAccount(user, "Sample Brokerage");
+    await waitFor(() => expect(importButton().disabled).toBe(false));
+    const select = screen.getByLabelText("Brokerage account");
+    expect(select.matches(":disabled")).toBe(false);
+
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = t.repos.withTransaction.bind(t.repos);
+    const spy = vi.spyOn(t.repos, "withTransaction").mockImplementation(async (work) => {
+      await gate;
+      return original(work);
+    });
+    await user.click(importButton());
+    await waitFor(() => expect(select.matches(":disabled")).toBe(true));
+    expect(importButton().matches(":disabled")).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Choose another file" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    const nameInput = screen.getByLabelText(/^Name of /);
+    expect(nameInput.matches(":disabled")).toBe(true);
+
+    release();
+    await screen.findByText("Investments imported");
+    spy.mockRestore();
+  });
+
+  it("E19: a new security's name cannot be emptied: inline error, and Import stays off until it has one", async () => {
+    put("/samples/statement.ofx", OFX_TWO_ROWS);
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const { user } = await openHub("/samples/statement.ofx");
+    await chooseAccount(user, "Sample Brokerage");
+    await waitFor(() => expect(importButton().disabled).toBe(false));
+    const name = screen.getByLabelText(/^Name of IWID/) as HTMLInputElement;
+    await user.clear(name);
+    expect((await screen.findByText("A new security needs a name.")).getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(importButton().disabled).toBe(true);
+    expect(screen.getByText("Give every new security a name.")).toBeTruthy();
+    await user.type(name, "Renamed Widgets");
+    expect(screen.queryByText("A new security needs a name.")).toBeNull();
+    await waitFor(() => expect(importButton().disabled).toBe(false));
+  });
+
+  it("E19: two identical not-imported entries get their own rows and no duplicate-key warning", async () => {
+    const twin = "<STOCKINFO><SECINFO><SECNAME>No Id Inc<TICKER>NOID</SECINFO></STOCKINFO>";
+    put("/samples/twin-unparsed.ofx", OFX_TWO_ROWS.replace("<SECLIST>", `<SECLIST>${twin}${twin}`));
+    await createBrokerageAccount(t.repos, { name: "Sample Brokerage", kind: "brokerage" });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { user } = await openHub("/samples/twin-unparsed.ofx");
+    await chooseAccount(user, "Sample Brokerage");
+    const table = await screen.findByRole("table", { name: "Not imported" });
+    expect(within(table).getAllByText(/no UNIQUEID/).length).toBe(2);
+    const text = errors.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(text).not.toContain("same key");
+    errors.mockRestore();
   });
 });

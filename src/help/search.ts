@@ -52,6 +52,25 @@ const STOP_WORDS: ReadonlySet<string> = new Set([
   "hows",
   "im",
   "ive",
+  // Contractions typed without the apostrophe (the apostrophe is removed before matching).
+  "wont",
+  "wouldnt",
+  "couldnt",
+  "shouldnt",
+  "youre",
+  "youve",
+  "youll",
+  "theyre",
+  "theyve",
+  "werent",
+  "wasnt",
+  "arent",
+  "hasnt",
+  "havent",
+  "hadnt",
+  "lets",
+  "thats",
+  "theres",
 ]);
 
 /** Lower-case words with accents removed. */

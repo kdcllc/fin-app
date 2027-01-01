@@ -4,7 +4,15 @@
  * the parent owns the mapping, saves it and applies it. No SQL, no invoke.
  */
 import { useMemo } from "react";
-import { Button, Card, Field, Select, DataTable, type DataTableColumn } from "../../components";
+import {
+  Button,
+  Card,
+  Checkbox,
+  Field,
+  Select,
+  DataTable,
+  type DataTableColumn,
+} from "../../components";
 import {
   INVESTMENT_CSV_ACTIONS,
   INVESTMENT_CSV_COLUMN_FIELDS,
@@ -154,6 +162,11 @@ export function ImportCsvMappingCard({
             </Select>
           )}
         </Field>
+        <Checkbox
+          label="Amount excludes fees"
+          checked={mapping.amountExcludesFees === true}
+          onChange={(e) => onChange({ ...mapping, amountExcludesFees: e.target.checked })}
+        />
       </div>
 
       {actionWords.length > 0 && (
