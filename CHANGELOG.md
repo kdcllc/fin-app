@@ -22,7 +22,7 @@ A stability release: it clears the open backlog of fixes from the last several r
 - **Imports page.** **Skip all possible duplicates**, reasons listed one per line, a commit bar that stays on screen, and **Commit import** turns off once the import is done. The investment review locks while it commits, handles files with several accounts, and has an **Amount excludes fees** option for CSV files.
 - **Statements panel and AI settings.** Clicking an empty month stores the file in that month; the month's files scroll into view; the grid holds at narrow widths and shows **No statements yet** when empty. The embedding model list shows only embedding models, and a saved model that is no longer installed is shown as **(not installed)**.
 - **Ask.** Clicking a suggested answer clears what you typed. Questions like "Did I pay…" no longer offer to change your book, while "Was charged $45 at the gas station, add it" does. A confirmed change can't run twice after a reload.
-- **Payees.** WENDY'S and WENDYS are matched as the same payee; names you saved before keep matching.
+- **Payees.** Names that differ only by an apostrophe, such as MAPLE'S and MAPLES, are matched as the same payee; names you saved before keep matching.
 - **Data brokers.** **Refresh catalog** updates every broker a registry row names and keeps each broker's own mailbox; the review can't be closed while changes are being applied.
 - **Accessibility.** Disabled buttons stay reachable and say why; status messages are announced; same-named accounts are told apart in pickers.
 - **Help.** New topic on importing investments; help search ignores common contractions.

@@ -40,10 +40,11 @@ bring your history with you.
 | **Export**       | Export page under Data: GnuCash QIF, QuickBooks IIF (with Business customers) and Online CSV, and TurboTax TXF, for a date range and the accounts you choose                                                                                                                                                                                   |
 | **Reconcile**    | Tick transactions against a statement until the difference is $0.00, with a full history, and attach the statement file to keep it                                                                                                                                                                                                             |
 | **Data brokers** | Optional module: family list, broker list, letters sent from your Outlook, replies sorted for you, follow-ups you approve, opt-in sightings and an import                                                                                                                                                                                      |
+| **Investments**  | Optional module: brokerages with holdings, lots and gains, prices, retirement contributions, metals, investment import from OFX, CSV or a GnuCash book, and capital gains, net worth, allocation and return reports                                                                                                                            |
 | **Reports**      | Spending by category, payee, account and year, plus trends over time                                                                                                                                                                                                                                                                           |
 | **Business**     | Invoices (PDF and XLSX), estimates, recurring invoices, time log, deposit matching, receivables, a receipt library that lists expenses still missing a receipt, and profit & loss, expense, tax and 1099 reports                                                                                                                               |
 | **Ask**          | Chat with a local AI model about your book and files you attach, or ask how to do something in fin-app; it can create accounts, add payments, deposits and transfers, record bill payments and receipts and donate invoices, and any change waits for your approval, and, with an embed model set, search your stored statements and cite them |
-| **Help**         | A searchable, offline Help page: getting started, every import, your books, Ask and the Business module                                                                                                                                                                                                                                        |
+| **Help**         | A searchable, offline Help page: getting started, every import (including investments), your books, Ask and the Business module                                                                                                                                                                                                                |
 | **Safety**       | Automatic timestamped backups, restore, and an optional shared book on a network drive                                                                                                                                                                                                                                                         |
 
 ## Download and install
@@ -79,9 +80,9 @@ is signature-checked before it installs. Details are in
    and use **Full import** instead. Coming from QuickBooks? Open **Import** and choose your
    exported files (see [Switching from QuickBooks](#switching-from-quickbooks)).
 3. **Import a statement.** Open **Import**, use the **Bank or card statement** card, pick the
-   account and choose **Import transactions** (or **Store statement only** to keep the file without
-   importing), pick an OFX, QFX, CSV or PDF file from your bank, review the lines, and commit
-   them.
+   account and choose **Import transactions**, pick an OFX, QFX, CSV or PDF file from your bank,
+   review the lines, and commit them. (**Store statement only** keeps the file in the account's
+   statements without importing or reviewing any lines.)
 4. **Reconcile.** Open **Reconcile** for that account, enter the statement's ending
    balance, and tick transactions until the difference is $0.00.
 5. **See where it went.** Open **Reports** for spending by category, payee and month.
@@ -247,7 +248,9 @@ The rest of this section describes every page in detail.
   future, with Uploaded/Imported badges; files can be uploaded without importing, several at once, in a review with guessed
   months (from the statement text, including a plain "Statement February 2025", or the file name). PDF, OFX, QFX, CSV
   and TXT files are copied into `statements/<account>/<year>/` next to the book; removing a statement never deletes its
-  file and keeps it out of the grid until it is stored again. Opening the panel adds what is missing: the account's
+  file and keeps it out of the grid until it is stored again; deleting an account that still has
+  statements in its library is refused until they are removed, and a renamed account keeps finding its statement files. A statement
+  whose month cannot be read is not read again on every visit (unless the file could not be opened). Opening the panel adds what is missing: the account's
   archived imports (undone imports excluded) and statement files already in its folder, read-only, each on its month or
   under "Month not set". Reconcile has an "Attach statement" control and the Dashboard a "Statements" card. In
   Settings → AI assistant, an "Embed model" (a local Ollama model, called over loopback only) lets "Index statements"
@@ -334,7 +337,7 @@ The rest of this section describes every page in detail.
   actions for that entry. Double-click an entry or a transaction to edit it. A period control
   (This year, Year, Custom range, All time) scopes payees and categories; a payee search looks
   through every active payee, whatever the period. **Only possible duplicates** lists payees whose
-  names differ only by case, punctuation, an ending such as `Inc`, or the reference and place a card
+  names differ only by case, punctuation (an apostrophe inside a word is joined, so MAPLE'S and MAPLES match), an ending such as `Inc`, or the reference and place a card
   statement adds after a `*`, so they can be merged. Once you have an active
   business, categories are grouped by purpose: each business, Personal, and Needs review for ones
   without a setting; that view lists every open category. New category asks for name, parent
@@ -368,7 +371,9 @@ The rest of this section describes every page in detail.
   that year; the "Show all payees" checkbox (remembered) shows them. Each cell also shows the
   bill's amount due and status (Due, Paid, Partly paid, Overdue); clicking the status (or **Bill** in a
   selected cell's panel) opens a month panel with the
-  bill's fields, files (Open, Show in folder) and linked payments.
+  bill's fields, files (Open, Show in folder) and linked payments. A bill due now from another year (for example a
+  December bill due in January) is named above the grid with a button that switches to that year. A payment
+  shown on the grid links to the bill it paid when a payee has two recurring bills.
 - **Bill files** — **Upload bill file** stores a statement or payment confirmation as
   `bills/<payee>/<YYYY>/MM-YYYY-statement.<ext>` (or `-payment`) in the folder that holds the
   book, reads the amount due, due date and statement date (or the amount and date paid) for
@@ -413,7 +418,11 @@ The rest of this section describes every page in detail.
   would be written and what is skipped (from GnuCash, already pushed, unmapped, investment
   and others, each with its reason), and **Push** — with GnuCash closed — backs the book up,
   writes a local copy, verifies it and swaps it in; pushed transactions are never offered
-  again and are not re-imported. XML books stay read-only.
+  again for that book and are not re-imported. Pushes are remembered per book: linking a
+  different book does not show earlier pushes as done, a book that was moved or renamed is recognised, and
+  **Push from** starts the day after the last push to that book (without one, the day after the newest imported
+  transaction, else 30 days before today). When a transaction has a payee, the payee becomes the GnuCash
+  description and the memo goes on the splits. XML books stay read-only.
 - **QuickBooks import** — on the Import page (under Data): pick QuickBooks Online or
   Desktop exports (`.iif`, `.csv` or `.xlsx`: an IIF chart of accounts, an Account List or
   Account Listing report, and the Journal report) and choose **Full history** or
@@ -447,7 +456,7 @@ The rest of this section describes every page in detail.
   apart from a normal hand-over with a small `fin-app.db.lastwrite.json` file it writes next to the
   book after each save (do not delete it). Backups are
   kept next to the shared book. Cloud-sync folders (Dropbox, OneDrive, iCloud) are not
-  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26; 0.21.0 adds merged categories, schema version 27; 0.25.0 adds bills and insurance documents, schema version 28; 0.26.0 adds invoice donations, schema version 29; 0.27.0 keeps the Outlook connection in the book, schema version 30; 0.28.0 adds the receipt library, schema version 31; 0.30.0 keeps the default year, backup and appearance settings in the book, schema version 32, and allows several bills from one payee in a month, schema version 33; 0.31.0 adds the insurance policy owner, schema version 34; 0.32.0 adds Investments, schema version 35; 0.33.0 adds keyless price sources, schema version 36; 0.34.0 adds retirement contributions, schema version 37; 0.35.0 adds precious metals, schema version 38; 0.38.0 adds Data brokers, schema version 39; 0.39.0 adds broker replies, schema version 40; 0.40.0 adds Sightings and imports, schema version 41; 0.42.0 adds the Outlook send-as address and the sightings dismissals, schema version 43; 0.43.0 drops the guardian field of family members, schema version 44; 0.44.0 adds the broker catalog overlay, schema version 45; 0.45.0 adds metal premiums and dealer prices, schema version 46; 0.47.0 adds the module schema table, schema version 47). Since 0.47.0 a new book holds only the core tables and each module (Business, Investments, Data brokers) creates its own tables, with its own schema version, when you install it under Settings → Modules; a book made before 0.47.0 already has them all and is marked as installed; 0.49.0 takes the Data brokers module to version 2 (letter templates and custom fields), applied when a book with the module installed opens. 0.50.0 takes the Business module to version 3 (an emailed mark on each invoice and estimate file; of the files made earlier, only the newest PDF and Excel made by the time the invoice or estimate was sent, or an invoice reminder went out, are marked), applied the same way; a computer on an older version then opens the book read-only. 0.51.0 takes the Business module to version 4 (each recurring schedule keeps its day of the month, so a schedule on the 31st runs on the last day of shorter months, and records why it was paused; schedules whose source invoice was already void are paused by the upgrade), applied the same way. 0.54.0 takes the Investments module to version 2 (the investment import history tables), applied the same way. 0.56.0 adds the GnuCash push records, schema version 49. 0.57.0 adds the statement library (statement files and their search index), schema version 50. An
+  designed for or tested. An update can upgrade the book's schema (0.5.1 does, and 0.6.0 adds the statement-import tables, schema version 13; the account-views tables bring it to schema version 14, and the Ask page's chat and tax-line tables to schema version 15; 0.8.0 reaches schema version 17 with PDF statements, change sets, and TXF codes; 0.9.0 adds the import archive columns, schema version 18; 0.11.0 adds the Business tables, schema version 19; 0.12.0 adds estimates, recurring drafts, the time log, reminders and late fees, statements and business reports, schema version 20; 0.13.0 adds per-customer invoice numbering and the Ask page's business action state, schema version 21; 0.14.0 adds the QuickBooks import tables, schema version 22; 0.16.0 adds the account details table, schema version 23; 0.18.0 adds remembered payee names, schema version 24; 0.19.0 adds check numbers, business accounts and business tax settings, schema version 25; 0.20.0 adds category business rules, schema version 26; 0.21.0 adds merged categories, schema version 27; 0.25.0 adds bills and insurance documents, schema version 28; 0.26.0 adds invoice donations, schema version 29; 0.27.0 keeps the Outlook connection in the book, schema version 30; 0.28.0 adds the receipt library, schema version 31; 0.30.0 keeps the default year, backup and appearance settings in the book, schema version 32, and allows several bills from one payee in a month, schema version 33; 0.31.0 adds the insurance policy owner, schema version 34; 0.32.0 adds Investments, schema version 35; 0.33.0 adds keyless price sources, schema version 36; 0.34.0 adds retirement contributions, schema version 37; 0.35.0 adds precious metals, schema version 38; 0.38.0 adds Data brokers, schema version 39; 0.39.0 adds broker replies, schema version 40; 0.40.0 adds Sightings and imports, schema version 41; 0.42.0 adds the Outlook send-as address and the sightings dismissals, schema version 43; 0.43.0 drops the guardian field of family members, schema version 44; 0.44.0 adds the broker catalog overlay, schema version 45; 0.45.0 adds metal premiums and dealer prices, schema version 46; 0.47.0 adds the module schema table, schema version 47). Since 0.47.0 a new book holds only the core tables and each module (Business, Investments, Data brokers) creates its own tables, with its own schema version, when you install it under Settings → Modules; a book made before 0.47.0 already has them all and is marked as installed; 0.49.0 takes the Data brokers module to version 2 (letter templates and custom fields), applied when a book with the module installed opens. 0.50.0 takes the Business module to version 3 (an emailed mark on each invoice and estimate file; of the files made earlier, only the newest PDF and Excel made by the time the invoice or estimate was sent, or an invoice reminder went out, are marked), applied the same way; a computer on an older version then opens the book read-only. 0.51.0 takes the Business module to version 4 (each recurring schedule keeps its day of the month, so a schedule on the 31st runs on the last day of shorter months, and records why it was paused; schedules whose source invoice was already void are paused by the upgrade), applied the same way. 0.54.0 takes the Investments module to version 2 (the investment import history tables), applied the same way. 0.56.0 adds the GnuCash push records, schema version 49. 0.57.0 adds the statement library (statement files and their search index), schema version 50. 0.58.0 keeps GnuCash push records per book, adds the statement month-guess marker and a full-text index over statement text, schema version 51, and takes the Investments module to version 3 (the 2027 HSA catch-up limit). An
   older fin-app opens a shared book saved by a newer version read-only, so update every
   computer sharing a book to the same version. From 0.14.1 a book kept on this computer is
   protected the same way: it opens read-only, a banner says to install the update, and
@@ -481,7 +490,7 @@ The rest of this section describes every page in detail.
   otherwise a new split transaction is added; `receipts_list` lists the Receipts page's receipts so
   one can be recorded and linked by id). Confirm cards also create an account or add a payment,
   deposit or transfer between your own accounts; these tools are offered only when your message looks like a request to
-  record something, so a plain question keeps the room for attached files, and a payment added in chat is
+  record something (a question such as "Did I pay…" is not one; "Was charged $45 at the gas station, add it" is), so a plain question keeps the room for attached files, and a payment added in chat is
   not linked to a specific bill (it counts toward the payee's recurring bill in its own month). The outcome
   is kept with the chat and the assistant remembers it. The chat, and any request in flight, survive switching
   to other pages; reopening restores the last conversation, and an "interrupted" notice
@@ -644,7 +653,7 @@ The rest of this section describes every page in detail.
   mapping is saved for the next file with the same columns) or the investment accounts of a GnuCash book open in one
   review on the Import page. Securities are matched by CUSIP or ticker and new ones are created
   only when you click **Import**; trades already in the book are skipped, also when the same
-  trade comes from another file type; a sale with no purchase history waits for an opening position (or is skipped); cash moves and bank-side cash ask for an account; anything not imported is listed. **Investment reports** (from 0.55.0): capital gains
+  trade comes from another file type (two different trades with their own transaction ids are never treated as duplicates, and identical rows without ids get a **Keep both** choice); a file with several accounts is split by account; a CSV has an **Amount excludes fees** option; a sale with no purchase history waits for an opening position (or is skipped); cash moves and bank-side cash ask for an account; anything not imported is listed. **Investment reports** (from 0.55.0): capital gains
   by tax year (lot by lot, short and long term, retirement apart, CSV in Form 8949 column
   order), net worth by month (investments at market value), allocation at a date by asset type
   and tax treatment, and each brokerage's money-weighted annual return (XIRR); a holding with no

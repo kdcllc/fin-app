@@ -37,13 +37,15 @@ Implemented in `src-tauri/src/gnucash_xml.rs` (`read_book_xml`); output type `Gn
 
 The original book is never written in place (user decision, goal gnucash-push, 0.56.0), so every refusal before the swap leaves it byte-identical and books on network shares are safe. Implemented in `src-tauri/src/gnucash_writer.rs` (SQLite books only; XML stays read-only).
 
-1. Open the original **read-only**. Any open/query error, any `-journal`/`-wal`/`-shm` sidecar, or a WAL header → **refuse** (locked). `gnclock` has any row → **refuse** ("Close GnuCash first"). No force option, ever. Record the file's SHA-256 (H0).
-2. `versions` table schema version unknown (or not the expected one) → **refuse**.
-3. Copy the book file to a timestamped backup beside it; verify the copy (size/hash = H0) before proceeding. (GnuCash makes NO automatic backups for SQL backends.)
+1. A file whose first 16 bytes are not the SQLite magic (an XML or gzip book, or any other file) → **refuse** `not_sqlite` before anything else is read. Open the original **read-only**. Any open/query error, any `-journal`/`-wal`/`-shm` sidecar, or a WAL header → **refuse** (locked). `gnclock` has any row → **refuse** ("Close GnuCash first"). No force option, ever.
+2. `versions` table schema version unknown (or not the expected one) → **refuse** (`unknown_schema`). Then record the file's SHA-256 (H0); every later check compares against it.
+3. Copy the book file to a timestamped backup beside it, **fsync** the backup, and verify the copy (hash = H0) before proceeding; a failed or mismatching backup is removed and the push is refused (`backup_failed`). (GnuCash makes NO automatic backups for SQL backends.)
 4. Copy the original to a private local working copy (hash = H0). Validate the payload against it (balance as exact rationals, accounts exist and are not placeholders or under Template Root, one currency commodity, GUIDs new, value denominator = currency fraction, quantity denominator = account SCU).
 5. In the working copy, one exclusive transaction: write only `transactions` and `splits` (`accounts` only if a future feature explicitly requires it; 0.56.0 never writes accounts). **Never touch `slots` or `versions`** — GnuCash rewrites an object's slots wholesale on edit; out-of-band slot writes vanish or corrupt. No `gnclock` row is written (the copy is private).
 6. Verify the working copy (written rows, balances, every other table and `sqlite_master` unchanged by dump hash). Copy it to `<book>.fin-app-tmp` beside the original, fsync, verify; then, immediately before the rename, re-check the original (hash = H0, `gnclock` empty, no sidecars) and atomically rename the tmp file over it.
 7. Verify: re-open read-only, re-read written GUIDs, compare the hash with the verified working copy. A failure here is `verify_failed` (the book was replaced; the backup is the way back).
+
+Push links are kept **per book**: `gnucash_push_links` is keyed by `(transaction_id, book_path_hash)` with `UNIQUE (book_path_hash, txn_guid)` (migration 0051), so a transaction pushed to one book is not shown as pushed to another; a moved or renamed book (new path hash) is recognised because the links' `txn_guid`s are found in it, and those links are adopted under the new hash (`planPush` in `src/core/gnucash-push.ts`).
 
 Remaining windows, accepted: GnuCash opening the book in the moment between the re-check and the rename, and two fin-app computers pushing the same book at once.
 
