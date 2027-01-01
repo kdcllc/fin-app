@@ -1202,8 +1202,15 @@ mod tests {
             ..Hooks::default()
         };
         let err = run(&book, &root, &payload(), hooks).unwrap_err();
-        assert_eq!(err.code, PushRefusalCode::BackupFailed, "{}", err.message);
-        assert!(err.message.contains("backup failed"), "{}", err.message);
+        assert_eq!(
+            err.code,
+            PushRefusalCode::BackupFailed,
+            "wrong refusal code"
+        );
+        assert!(
+            err.message.contains("backup failed"),
+            "backup_failed message missing its reason"
+        );
         assert_eq!(sha(&book), before, "original changed");
         let leftovers = fs::read_dir(&dir)
             .unwrap()
@@ -1249,8 +1256,7 @@ mod tests {
         assert_eq!(err.code, PushRefusalCode::Locked);
         assert!(
             err.message.contains("open and close it in GnuCash"),
-            "{}",
-            err.message
+            "sidecar message missing the open-and-close hint"
         );
     }
 
