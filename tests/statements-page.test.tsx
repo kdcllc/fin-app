@@ -147,7 +147,13 @@ afterEach(() => {
 const archiveSpy = vi.hoisted(() => vi.fn());
 vi.mock("../src/import-archive", () => ({ archiveImportFile: archiveSpy }));
 const registerSpy = vi.hoisted(() => vi.fn(() => Promise.resolve()));
-vi.mock("../src/statement-library", () => ({ registerImportedStatement: registerSpy }));
+const labelSpy = vi.hoisted(() =>
+  vi.fn(async (_repos: unknown, _accountId: number, name: string) => name.trim() || "Unassigned"),
+);
+vi.mock("../src/statement-library", () => ({
+  registerImportedStatement: registerSpy,
+  archiveLabelFor: labelSpy,
+}));
 
 describe("StatementsPage", () => {
   it("preselects the account given by initialAccountId", async () => {
@@ -363,14 +369,15 @@ describe("StatementsPage", () => {
     await screen.findByText("Imported 4, linked 0, skipped 1, not read 2.");
 
     await choose(user, "ofx/checking-v1.ofx");
-    const zero = await screen.findByRole("button", { name: "Record statement balance" });
-    expect((zero as HTMLButtonElement).disabled).toBe(false);
+    // IMP-B45: the balance was recorded by the first import, so it is not offered a second time.
+    const zero = await screen.findByRole("button", { name: "Import 0 transactions" });
+    expect((zero as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Record statement balance" })).toBeNull();
+    expect(screen.getByText(/the statement balance is already recorded/)).toBeTruthy();
     expect(rowWith("-$80.00").textContent).toContain("Skipped before");
     expect(rowWith("-$45.67").textContent).toContain("Already imported");
     // Read-only rows have no controls.
     expect(within(rowWith("-$45.67")).queryByRole("combobox")).toBeNull();
-    await user.click(zero);
-    await screen.findByText("Imported 0, linked 0, skipped 5, not read 2.");
     expect((await ledgerRows(checking.id)).length).toBe(4);
   });
 
@@ -404,6 +411,20 @@ describe("StatementsPage", () => {
     await user.selectOptions(await findAccountSelect(), "Checking Q");
     await user.click(await screen.findByRole("button", { name: "Import 5 transactions" }));
     await waitFor(() => expect(archiveSpy).toHaveBeenCalledTimes(1));
+    expect(archiveSpy.mock.calls[0][0].targetName).toBe("Checking Q 2024-01.ofx");
+  });
+
+  it("archives under the collision-safe folder label of the account (task 05)", async () => {
+    labelSpy.mockResolvedValueOnce("Checking Q (9)");
+    const user = userEvent.setup();
+    renderPage();
+    await choose(user, "ofx/checking-v1.ofx");
+    await user.selectOptions(await findAccountSelect(), "Checking Q");
+    await user.click(await screen.findByRole("button", { name: "Import 5 transactions" }));
+    await waitFor(() => expect(archiveSpy).toHaveBeenCalledTimes(1));
+    expect(archiveSpy.mock.calls[0][0].accountLabel).toBe("Checking Q (9)");
+    expect(labelSpy.mock.calls.at(-1)?.[2]).toBe("Checking Q");
+    // The file name still carries the plain account name.
     expect(archiveSpy.mock.calls[0][0].targetName).toBe("Checking Q 2024-01.ofx");
   });
 
@@ -771,10 +792,9 @@ describe("StatementsPage", () => {
       .map((c) => c.textContent);
     expect(cells.slice(4, 8)).toEqual(["4", "0", "1", "2"]);
 
-    // A re-import skips the 4 imported and 1 skipped lines: Skipped = ignored + skipped.
+    // Skipped = ignored + skipped; a re-import adds no second history row (nothing left to do).
     await choose(user, "ofx/checking-v1.ofx");
-    await user.click(await screen.findByRole("button", { name: "Record statement balance" }));
-    await screen.findByText("Imported 0, linked 0, skipped 5, not read 2.");
+    await screen.findByRole("button", { name: "Import 0 transactions" });
     const rows = within(history)
       .getAllByRole("row")
       .filter((r) => (r.textContent ?? "").includes("checking-v1.ofx"))
@@ -784,9 +804,8 @@ describe("StatementsPage", () => {
           .slice(4, 8)
           .map((c) => c.textContent)
           .join(","),
-      )
-      .sort();
-    expect(rows).toEqual(["0,0,5,2", "4,0,1,2"]);
+      );
+    expect(rows).toEqual(["4,0,1,2"]);
   });
 
   it("shows each unreadable row with its reason as visible text", async () => {
@@ -1845,7 +1864,7 @@ ${rows.join("\n")}
       await user.click(screen.getByRole("button", { name: "Import 1 transaction" }));
       await screen.findByText(/^Imported 1, linked 0/);
       await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
-      await screen.findByRole("button", { name: "Record statement balance" });
+      await screen.findByRole("button", { name: "Import 0 transactions" });
       expect(screen.getByText("Already imported")).toBeTruthy();
       await user.click(await screen.findByRole("button", { name: "Undo" }));
       await user.click(screen.getByRole("button", { name: "Undo import" }));
@@ -1866,7 +1885,7 @@ ${rows.join("\n")}
       await user.click(screen.getByRole("button", { name: "Save 2 skipped lines" }));
       await screen.findByText(/^Imported 0, linked 0, skipped 2/);
       await user.click(screen.getByRole("button", { name: "Choose statement file…" }));
-      await screen.findByRole("button", { name: "Record statement balance" });
+      await screen.findByRole("button", { name: "Import 0 transactions" });
       expect(screen.getAllByText("Skipped before")).toHaveLength(2);
     });
 

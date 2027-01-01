@@ -199,19 +199,19 @@ export function StatementImportHistory({
           ? `${h.period_start} – ${h.period_end}`
           : "",
     },
-    { id: "created", header: "Created", width: "xs", align: "end", cell: (h) => h.created_count },
-    { id: "linked", header: "Linked", width: "xs", align: "end", cell: (h) => h.linked_count },
+    { id: "created", header: "Created", width: "sm", align: "end", cell: (h) => h.created_count },
+    { id: "linked", header: "Linked", width: "sm", align: "end", cell: (h) => h.linked_count },
     {
       id: "skipped",
       header: "Skipped",
-      width: "xs",
+      width: "sm",
       align: "end",
       cell: (h) => h.ignored_count + h.skipped_count,
     },
     {
       id: "unparsed",
       header: "Not read",
-      width: "xs",
+      width: "sm",
       align: "end",
       cell: (h) => h.unparsed_count,
     },

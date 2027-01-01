@@ -21,15 +21,22 @@ export function lastCompletedMonths(today: Date, count: number): string[] {
   return out;
 }
 
-/** One row per account that has library files. */
+/**
+ * One row per account that has library files. With `only`, accounts outside that set get no row
+ * (the card lists bank and card accounts only).
+ */
 export function buildStatementRows(
   files: readonly StatementFile[],
   names: ReadonlyMap<number, string>,
   today: Date,
+  only?: ReadonlySet<number>,
 ): StatementsCardRow[] {
   const recent = lastCompletedMonths(today, RECENT_MONTHS);
   const byAccount = new Map<number, StatementFile[]>();
-  for (const f of files) byAccount.set(f.accountId, [...(byAccount.get(f.accountId) ?? []), f]);
+  for (const f of files) {
+    if (only !== undefined && !only.has(f.accountId)) continue;
+    byAccount.set(f.accountId, [...(byAccount.get(f.accountId) ?? []), f]);
+  }
   const rows: StatementsCardRow[] = [];
   for (const [accountId, list] of byAccount) {
     const months = new Set(list.map((f) => f.periodMonth).filter((m): m is string => m !== null));
