@@ -1,9 +1,9 @@
-# Goal: data-brokers-hardening (phase 4, draft)
+# Goal: data-brokers-hardening (phase 4, completed)
 
-Status: draft plan, written when phase 3 shipped (0.40.0). With phase 3 the migration of
-data-broker-removal into fin-app is feature-complete (letters, replies, follow-ups,
-sightings, import). This optional phase collects the follow-ups the three goals left open
-so the owner can pick which to fix; it is not ready to run until the owner chooses.
+Status: completed. Every candidate item below shipped across 0.47.1 (reply reading, Tavily
+transport, import polish), 0.51.0, 0.52.0 and 0.53.x (conversation matching, the Junk
+label, the per-run model budget); the kit-guard and README schema items are also resolved.
+Checked against the code on 2027-01-01. The list is kept as the record of what phase 4 covered.
 
 ## Candidate items
 

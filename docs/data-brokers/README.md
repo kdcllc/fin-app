@@ -16,10 +16,10 @@ a **Privacy settings** page: letters are previewed and sent through Outlook,
 replies are read from the module's mailbox (read-only), sorted and matched to their letter,
 one follow-up per overdue letter waits for approval, optional Tavily sightings show which
 brokers list a consenting adult, and **Family → Import from data-broker-removal…** brings in
-a household from the source project. An optional hardening phase is drafted in
-[phase-4-goal/goal.md](phase-4-goal/goal.md). The plans of the shipped phases are in
-[phase-1-goal/goal.md](phase-1-goal/goal.md), [phase-2-goal/goal.md](phase-2-goal/goal.md)
-and [phase-3-goal/goal.md](phase-3-goal/goal.md).
+a household from the source project. The plans of the shipped phases are in
+[phase-1-goal/goal.md](phase-1-goal/goal.md), [phase-2-goal/goal.md](phase-2-goal/goal.md),
+[phase-3-goal/goal.md](phase-3-goal/goal.md) and the hardening phase
+[phase-4-goal/goal.md](phase-4-goal/goal.md).
 
 ## What the module does
 
@@ -125,5 +125,5 @@ and [phase-3-goal/goal.md](phase-3-goal/goal.md).
    folder with a full report and per-person choices, and phase-2 fixes (Microsoft `compauth`
    veto, more hidden-text forms, malformed mail to Needs review, only a rules-sorted
    closing reply cancels a follow-up).
-4. **Hardening** (optional, draft) — [phase-4-goal](phase-4-goal/goal.md): the follow-ups
-   the three goals left open, for the owner to pick from.
+4. **Hardening** (completed, 0.47.1–0.53.x) — [phase-4-goal](phase-4-goal/goal.md): the
+   follow-ups the three goals left open.
