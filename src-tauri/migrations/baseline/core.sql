@@ -1,5 +1,5 @@
--- Core schema baseline: a new book starts here (user_version 50). Module tables live in modules/<id>/.
--- generated from migrations 0001-0050; do not edit; new changes go in a new numbered file.
+-- Core schema baseline: a new book starts here (user_version 51). Module tables live in modules/<id>/.
+-- generated from migrations 0001-0051; do not edit; new changes go in a new numbered file.
 
 CREATE TABLE recurring_bills (
     id INTEGER PRIMARY KEY,
@@ -562,14 +562,6 @@ CREATE TABLE gnucash_pushes (
     transaction_count INTEGER NOT NULL
 );
 
-CREATE TABLE gnucash_push_links (
-    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
-    push_id INTEGER NOT NULL REFERENCES gnucash_pushes(id) ON DELETE CASCADE,
-    txn_guid TEXT NOT NULL UNIQUE CHECK (length(txn_guid) = 32),
-    -- Hash of date, splits and amounts at push time (detects "changed since push").
-    content_hash TEXT NOT NULL
-);
-
 CREATE TABLE statement_files (
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -586,7 +578,7 @@ CREATE TABLE statement_files (
     indexed_model TEXT NULL,
     indexed_at TEXT NULL,
     index_error TEXT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), month_guess_failed_hash TEXT NULL,
     UNIQUE (account_id, sha256)
 );
 
@@ -600,6 +592,23 @@ CREATE TABLE statement_chunks (
     dims INTEGER NOT NULL,
     -- base64 of little-endian float32 bytes.
     embedding TEXT NOT NULL
+);
+
+CREATE TABLE "gnucash_push_links" (
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    push_id INTEGER NOT NULL REFERENCES gnucash_pushes(id) ON DELETE CASCADE,
+    book_path_hash TEXT NOT NULL,
+    txn_guid TEXT NOT NULL CHECK (length(txn_guid) = 32),
+    -- Hash of date, splits and amounts at push time (detects "changed since push").
+    content_hash TEXT NOT NULL,
+    PRIMARY KEY (transaction_id, book_path_hash),
+    UNIQUE (book_path_hash, txn_guid)
+);
+
+CREATE VIRTUAL TABLE statement_chunks_fts USING fts5(
+    text,
+    content = 'statement_chunks',
+    content_rowid = 'id'
 );
 
 CREATE INDEX idx_recurring_bills_payee_id ON recurring_bills (payee_id);
@@ -697,6 +706,8 @@ CREATE INDEX idx_statement_files_account_month ON statement_files(account_id, pe
 
 CREATE INDEX idx_statement_chunks_file ON statement_chunks(file_id);
 
+CREATE INDEX idx_gnucash_push_links_push ON gnucash_push_links(push_id);
+
 CREATE TRIGGER document_pages_ai AFTER INSERT ON document_pages BEGIN
     INSERT INTO document_pages_fts (rowid, text) VALUES (new.id, new.text);
 END;
@@ -718,6 +729,21 @@ END;
 
 CREATE TRIGGER insurance_documents_ad AFTER DELETE ON insurance_documents BEGIN
     DELETE FROM document_pages WHERE owner = 'insurance' AND document_id = old.id;
+END;
+
+CREATE TRIGGER statement_chunks_ai AFTER INSERT ON statement_chunks BEGIN
+    INSERT INTO statement_chunks_fts (rowid, text) VALUES (new.id, new.text);
+END;
+
+CREATE TRIGGER statement_chunks_ad AFTER DELETE ON statement_chunks BEGIN
+    INSERT INTO statement_chunks_fts (statement_chunks_fts, rowid, text)
+    VALUES ('delete', old.id, old.text);
+END;
+
+CREATE TRIGGER statement_chunks_au AFTER UPDATE ON statement_chunks BEGIN
+    INSERT INTO statement_chunks_fts (statement_chunks_fts, rowid, text)
+    VALUES ('delete', old.id, old.text);
+    INSERT INTO statement_chunks_fts (rowid, text) VALUES (new.id, new.text);
 END;
 
 CREATE VIEW v_ai_accounts AS

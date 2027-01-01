@@ -184,6 +184,7 @@ describe("metal products schema (migration 0038)", () => {
         expect(tablesBefore).not.toContain("metal_products");
 
         old.applyRemainingMigrations();
+        await old.db.applyModuleSchema?.("investments");
 
         expect(await old.db.select("SELECT * FROM splits")).toEqual(before);
         const accts = await old.db.select<{ name: string }>(
@@ -204,7 +205,7 @@ describe("metal products schema (migration 0038)", () => {
         const n = await old.db.select<{ n: number }>(
           "SELECT COUNT(*) AS n FROM contribution_limits",
         );
-        expect(n[0].n).toBe(38);
+        expect(n[0].n).toBe(39);
       } finally {
         old.close();
       }

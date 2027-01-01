@@ -1,5 +1,5 @@
 /**
- * The legacy migration chain (0001-0050) and the new-book path (core baseline +
+ * The legacy migration chain (0001-0051) and the new-book path (core baseline +
  * module baselines) must produce the same database: same schema objects, same rows.
  * Also covers the test helper's `newBook` mode and `applyModuleSchema`.
  */
@@ -55,7 +55,7 @@ describe("schema baseline equivalence", () => {
       const b = await dump(fresh);
       expect(b.master).toEqual(a.master);
       expect(b.rows).toEqual(a.rows);
-      expect(a.rows.contribution_limits).toHaveLength(38);
+      expect(a.rows.contribution_limits).toHaveLength(39);
       expect(a.rows.module_schema).toHaveLength(3);
     } finally {
       legacy.close();
@@ -63,7 +63,7 @@ describe("schema baseline equivalence", () => {
     }
   });
 
-  it("a new book has core tables only, user_version 50 and an empty module_schema", async () => {
+  it("a new book has core tables only, user_version 51 and an empty module_schema", async () => {
     const t = openTestDb({ newBook: true });
     try {
       const names = (
@@ -76,7 +76,7 @@ describe("schema baseline equivalence", () => {
       expect(names).toContain("commodities");
       expect(names).toContain("module_schema");
       const [{ user_version }] = await t.db.select<{ user_version: number }>("PRAGMA user_version");
-      expect(user_version).toBe(50);
+      expect(user_version).toBe(51);
       expect(await t.db.select("SELECT * FROM module_schema")).toEqual([]);
     } finally {
       t.close();
@@ -94,7 +94,7 @@ describe("schema baseline equivalence", () => {
       for (const table of moduleTables("investments")) expect(names).toContain(table);
       for (const table of moduleTables("business")) expect(names).not.toContain(table);
       expect(await t.db.select("SELECT module_id, version FROM module_schema")).toEqual([
-        { module_id: "investments", version: 2 },
+        { module_id: "investments", version: 3 },
       ]);
       await expect(t.db.applyModuleSchema?.("no-such-module")).rejects.toThrow(/unknown module/);
     } finally {
@@ -114,9 +114,9 @@ describe("schema baseline equivalence", () => {
     }
   });
 
-  it("the migration chain ends at 0050", () => {
+  it("the migration chain ends at 0051", () => {
     const top = readdirSync(MIGRATIONS).filter((n) => /^\d{4}_.*\.sql$/.test(n));
-    expect(top).toHaveLength(50);
-    expect(top.at(-1)).toBe("0050_statement_library.sql");
+    expect(top).toHaveLength(51);
+    expect(top.at(-1)).toBe("0051_stable_058.sql");
   });
 });

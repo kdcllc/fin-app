@@ -4,7 +4,7 @@
 //   node scripts/generate-module-baselines.mjs            write the baseline files
 //   node scripts/generate-module-baselines.mjs --check    exit 1 when a committed file differs
 //
-// The generator applies migrations 0001-0050 to an in-memory database, then writes the schema
+// The generator applies migrations 0001-0051 to an in-memory database, then writes the schema
 // (tables, then indexes, triggers and views, in creation order) and the seed rows that the
 // migrations leave behind. A table listed in MODULE_TABLES goes to its module's baseline with its
 // indexes and rows; every other table is core. `module_schema` rows are not part of the core
@@ -70,11 +70,11 @@ export const MODULE_TABLES = {
 };
 
 const footerNote = (moduleId) =>
-  `-- generated from migrations 0001-${moduleId === null ? "0050" : "0047"}; do not edit; new changes go in a new numbered file.`;
+  `-- generated from migrations 0001-${moduleId === null ? "0051" : "0047"}; do not edit; new changes go in a new numbered file.`;
 
 function headerOf(moduleId) {
   return moduleId === null
-    ? "-- Core schema baseline: a new book starts here (user_version 50). Module tables live in modules/<id>/."
+    ? "-- Core schema baseline: a new book starts here (user_version 51). Module tables live in modules/<id>/."
     : `-- Module baseline (version 1): ${moduleId}.`;
 }
 
@@ -135,7 +135,7 @@ export function generate(migrationsDir = MIGRATIONS_DIR) {
     const objects = db
       .prepare(
         `SELECT type, name, tbl_name AS tbl, sql FROM sqlite_master
-         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'document_pages_fts_%'
+         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'document_pages_fts_%' AND name NOT LIKE 'statement_chunks_fts_%'
          ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'trigger' THEN 2 ELSE 3 END,
                   rowid`,
       )
@@ -153,7 +153,12 @@ export function generate(migrationsDir = MIGRATIONS_DIR) {
       const rowGroups = [];
       for (const table of tables) {
         if ((owner.get(table) ?? null) !== moduleId) continue;
-        if (table === "module_schema" || table.startsWith("document_pages_fts")) continue;
+        if (
+          table === "module_schema" ||
+          table.startsWith("document_pages_fts") ||
+          table.startsWith("statement_chunks_fts")
+        )
+          continue;
         const inserts = rowInserts(db, table);
         if (inserts.length > 0) rowGroups.push(inserts.join("\n"));
       }
