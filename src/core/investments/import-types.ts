@@ -15,6 +15,10 @@
  *  - `price` of a `StagedPrice` is an integer scaled by `IMPORT_PRICE_SCALE` (1_000_000).
  *  - `date` is the trade date (OFX DTTRADE; CSV the mapped trade-date column), not settle.
  *  - `fees_cents` is informational and not part of the hash.
+ *  - Line keys: `fitid:<id>` (OFX FITID, GnuCash split), `csvid:<id>` (CSV transaction id) or
+ *    `h:<hash>` (no id; repeats get a `#n` suffix). The content hash is built on the security
+ *    identity `securityKey` gives (CUSIP when known, else the upper-case symbol); the engine
+ *    re-derives it from the matched commodity so OFX and CSV hash the same security alike.
  */
 import type { CommodityKind, PriceSource } from "./investment-types";
 
@@ -44,7 +48,9 @@ export type StagedLineKind =
   | "fee"
   | "cash_in"
   | "cash_out"
-  | "split";
+  | "split"
+  | "capital_gain_long"
+  | "capital_gain_short";
 
 export interface StagedInvestmentLine {
   /** `fitid:<id>` when the source has a transaction id, else `h:<hash>` (see `hashedLineKey`). */
@@ -151,6 +157,30 @@ export function contentHash(line: HashBasis): string {
 /** Line key for a source with a transaction id. */
 export function fitidLineKey(fitid: string): string {
   return `fitid:${fitid}`;
+}
+
+/**
+ * Line key for a CSV transaction id. A separate namespace from OFX FITIDs: a broker's CSV id and
+ * an unrelated OFX FITID that happen to be equal must never count as the same transaction.
+ */
+export function csvLineKey(id: string): string {
+  return `csvid:${id}`;
+}
+
+/** True when `line_key` carries the source's own transaction id (not a hash of the content). */
+export function hasOwnId(lineKey: string): boolean {
+  return !lineKey.startsWith("h:");
+}
+
+/** True for a real calendar day written YYYY-MM-DD (2024-02-31 is not). */
+export function isRealIsoDate(text: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (m === null) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return d <= days[mo - 1];
 }
 
 /** Line key for a source without a transaction id: `h:<hash of the same basis>`. */

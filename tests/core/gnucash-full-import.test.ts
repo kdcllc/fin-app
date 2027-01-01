@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   FullImportConflictError,
   ValidationError,
+  bookCurrencyOf,
+  GNUCASH_EXTENSIONS,
+  gnucashInvestmentFiles,
   commitFullGnucashImport,
   planFullGnucashImport,
   summarizeFullImport,
@@ -19,6 +22,7 @@ import {
   type GnucashSkippedItem,
   type LedgerAccount,
 } from "../../src/core";
+import { brokerageCashTransactions } from "../../src/core/gnucash-full-import";
 import { openTestDb, type TestDb } from "../support/test-db";
 
 let t: TestDb;
@@ -1708,5 +1712,164 @@ describe("re-import after migration 25 (version 24 book)", () => {
       { txn_guid: "txn-v24", transaction_id: 1, via: "external_ref" },
     ]);
     expect(await tableCounts()).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Stable 0.58: E15 prices, E17 shared constants, E25 brokerage cash
+// ---------------------------------------------------------------------------
+
+describe("E15 price count survives a malformed price row", () => {
+  it("reports the valid prices as a count and the malformed row on its own", async () => {
+    const skipped: GnucashSkippedItem[] = [
+      { kind: "price", guid: "p-bad", description: "ODD/USD", reason: "price is not positive" },
+    ];
+    const b = {
+      ...book([acct("Bank", "BANK")], [], skipped),
+      prices: [{}, {}, {}] as unknown as GnucashBook["prices"],
+    };
+    const plan = await planFullGnucashImport(t.repos, b);
+    const prices = plan.not_imported.filter((n) => n.kind === "price");
+    expect(prices).toHaveLength(2);
+    expect(prices.map((n) => n.label).sort()).toEqual(["3 price(s)", "ODD/USD"]);
+  });
+});
+
+describe("E17 shared constants", () => {
+  it("names the GnuCash extensions and the book currency once", () => {
+    expect([...GNUCASH_EXTENSIONS].sort()).toEqual(["db", "gnucash", "sql", "sqlite", "xml"]);
+    const accounts = [
+      acct("A", "BANK"),
+      acct("B", "BANK", { commodity_mnemonic: "EUR" }),
+      acct("C", "BANK"),
+    ];
+    // Both shapes (the account list, or the book that carries it) give the same answer.
+    expect(bookCurrencyOf(accounts)).toBe("USD");
+    expect(bookCurrencyOf(book(accounts))).toBe("USD");
+    expect(bookCurrencyOf([])).toBe("USD");
+  });
+});
+
+describe("E25 cash-only brokerage transactions", () => {
+  const stock = (path: string): GnucashBookAccount =>
+    acct(path, "STOCK", {
+      commodity_namespace: "NASDAQ",
+      commodity_mnemonic: "EXA",
+      commodity_fullname: "Example Alpha",
+    });
+  const accounts = () => [
+    acct("Assets", "ASSET", { placeholder: true }),
+    acct("Assets:Checking", "BANK"),
+    acct("Assets:Brokerage", "ASSET", { placeholder: true }),
+    acct("Assets:Brokerage:Cash", "BANK"),
+    stock("Assets:Brokerage:EXA"),
+    acct("Income", "INCOME", { placeholder: true }),
+    acct("Income:Interest", "INCOME"),
+    acct("Expenses", "EXPENSE", { placeholder: true }),
+    acct("Expenses:Fees", "EXPENSE"),
+  ];
+  const txns = () => [
+    // cash in from checking, cash out to checking, interest, a fee, a non-brokerage txn
+    txn("c-in", "2024-05-01", "Transfer in", [
+      sp("Assets:Checking", -500_00),
+      sp("Assets:Brokerage:Cash", 500_00),
+    ]),
+    txn("c-out", "2024-05-02", "Transfer out", [
+      sp("Assets:Brokerage:Cash", -120_00),
+      sp("Assets:Checking", 120_00),
+    ]),
+    txn("c-int", "2024-05-03", "Interest", [
+      sp("Income:Interest", -1_50),
+      sp("Assets:Brokerage:Cash", 1_50),
+    ]),
+    txn("c-fee", "2024-05-04", "Fee", [
+      sp("Assets:Brokerage:Cash", -2_00),
+      sp("Expenses:Fees", 2_00),
+    ]),
+    txn("c-split", "2024-05-05", "Three way", [
+      sp("Assets:Brokerage:Cash", 10_00),
+      sp("Assets:Checking", -6_00),
+      sp("Expenses:Fees", -4_00),
+    ]),
+    txn("plain", "2024-05-06", "Groceries", [
+      sp("Assets:Checking", -30_00),
+      sp("Expenses:Fees", 30_00),
+    ]),
+    txn("buy", "2024-05-07", "Buy", [
+      sp("Assets:Brokerage:Cash", -50_00),
+      sp("Assets:Brokerage:EXA", 50_00, { quantity_num: 5, quantity_denom: 1 }),
+    ]),
+  ];
+
+  it("stages cash lines in the investment review and keeps them out of the full import", async () => {
+    const b = book(accounts(), txns());
+    expect([...brokerageCashTransactions(b).keys()].sort()).toEqual([
+      "c-fee",
+      "c-in",
+      "c-int",
+      "c-out",
+      "c-split",
+    ]);
+    const files = gnucashInvestmentFiles(b, "USD");
+    expect(files).toHaveLength(1);
+    const lines = files[0].lines.filter((l) => l.source_location !== "gnucash:txn:buy");
+    const by = (guid: string) => lines.find((l) => l.source_location === `gnucash:txn:${guid}`);
+    expect(by("c-in")).toMatchObject({
+      kind: "cash_in",
+      amount_cents: 500_00,
+      counter_account_hint: "Assets:Checking",
+    });
+    expect(by("c-out")).toMatchObject({
+      kind: "cash_out",
+      amount_cents: -120_00,
+      counter_account_hint: "Assets:Checking",
+    });
+    expect(by("c-int")).toMatchObject({
+      kind: "interest",
+      amount_cents: 1_50,
+      counter_account_hint: null,
+    });
+    expect(by("c-fee")).toMatchObject({ kind: "fee", amount_cents: -2_00 });
+    // Cash against two accounts cannot be one line: it is listed, never dropped.
+    expect(by("c-split")).toBeUndefined();
+    expect(files[0].unparsed.map((u) => u.location)).toContain("gnucash:txn:c-split");
+
+    // Every brokerage cash transaction is staged or listed by the review and is not in the
+    // full import; the plain transaction is in the full import only.
+    const plan = await planFullGnucashImport(t.repos, b);
+    const inFull = new Set(plan.new.map((n) => n.txn_guid));
+    const skippedByFull = new Map(plan.not_imported.map((n) => [n.guid, n.reason]));
+    for (const guid of ["c-in", "c-out", "c-int", "c-fee", "c-split"]) {
+      expect(inFull.has(guid), guid).toBe(false);
+      expect(skippedByFull.get(guid), guid).toMatch(/brokerage cash/);
+      const inReview =
+        lines.some((l) => l.source_location === `gnucash:txn:${guid}`) ||
+        files[0].unparsed.some((u) => u.location === `gnucash:txn:${guid}`);
+      expect(inReview, guid).toBe(true);
+    }
+    expect(inFull.has("plain")).toBe(true);
+    expect(skippedByFull.has("plain")).toBe(false);
+    // Trades stay where they were: in the review only.
+    expect(inFull.has("buy")).toBe(false);
+  });
+});
+
+describe("E25 a top-level category holding investments is not a brokerage", () => {
+  it("keeps the ordinary accounts beside a stock account in the full import", async () => {
+    const accounts = [
+      acct("Assets", "ASSET"),
+      acct("Assets:Checking", "BANK"),
+      acct("Assets:Savings", "BANK"),
+      acct("Assets:EXA", "STOCK", {
+        commodity_namespace: "NASDAQ",
+        commodity_mnemonic: "EXA",
+      }),
+    ];
+    const b = book(accounts, [
+      txn("t1", "2024-05-01", "Move", [sp("Assets:Checking", -5_00), sp("Assets:Savings", 5_00)]),
+    ]);
+    expect(brokerageCashTransactions(b).size).toBe(0);
+    const plan = await planFullGnucashImport(t.repos, b);
+    expect(plan.new.map((n) => n.txn_guid)).toEqual(["t1"]);
   });
 });

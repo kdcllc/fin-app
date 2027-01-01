@@ -17,6 +17,9 @@ import { divRoundHalfAway } from "../money-math";
 import {
   IMPORT_PRICE_SCALE,
   IMPORT_QUANTITY_SCALE,
+  contentHash,
+  hasOwnId,
+  isRealIsoDate,
   securityKey,
   type InvestmentImportSource,
   type ParsedInvestmentFile,
@@ -30,6 +33,7 @@ import type { Commodity } from "./investment-types";
 import {
   addHolding,
   recordBuy,
+  recordCapitalGainDistribution,
   recordCashTransfer,
   recordDividend,
   recordInterest,
@@ -66,6 +70,12 @@ export interface ReviewLine {
   needsCounter: boolean;
   /** True when this line's `line_key` is already stored or repeats earlier in the file. */
   keyKnown: boolean;
+  /**
+   * True on a `duplicate` that only repeats an earlier id-less line of the same file (same date,
+   * security, quantity and amount, no transaction id): the user may keep both
+   * (`ImportResolutions.keepBoth`). False for anything already stored.
+   */
+  keepable: boolean;
 }
 
 export interface ImportReview {
@@ -101,6 +111,11 @@ export interface ImportResolutions {
    * `line_key` ("cash moves" of a hint-less cash_in/cash_out line). The line key wins.
    */
   accounts?: Record<string, number>;
+  /**
+   * By `line_key`: keep a `keepable` duplicate (an id-less row identical to an earlier one) as a
+   * second, real transaction. Default: not kept, the row stays a flagged duplicate.
+   */
+  keepBoth?: Record<string, boolean>;
 }
 
 /** Commit refused: lines still need a basis or an account. Nothing was written. */
@@ -128,7 +143,6 @@ export interface ImportCommitResult {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SCALED_INT = /^-?\d+$/;
 
 function toCommodityScale(staged: string, scale: number): bigint {
@@ -174,7 +188,7 @@ function needsCounter(line: StagedInvestmentLine): boolean {
 
 /** Why a line cannot be imported, or null when its fields fit its kind. */
 function unsupportedReason(line: StagedInvestmentLine): string | null {
-  if (!ISO_DATE.test(line.date)) return "The date is not YYYY-MM-DD.";
+  if (!isRealIsoDate(line.date)) return "The date is not a real day (YYYY-MM-DD).";
   if (!SCALED_INT.test(line.quantity)) return "The quantity is not a whole scaled number.";
   if (!Number.isSafeInteger(line.amount_cents)) return "The amount is not whole cents.";
   const q = BigInt(line.quantity);
@@ -212,6 +226,8 @@ function unsupportedReason(line: StagedInvestmentLine): string | null {
       return needSecurity() ?? (q === 0n ? "A split must change the number of units." : null);
     case "dividend":
     case "interest":
+    case "capital_gain_long":
+    case "capital_gain_short":
     case "cash_in":
       return line.amount_cents > 0 ? null : "This line needs a positive amount.";
     case "fee":
@@ -256,6 +272,43 @@ function matchCommodity(commodities: readonly Commodity[], s: StagedSecurity): C
 // Review
 // ---------------------------------------------------------------------------
 
+const SECURITY_KINDS = new Set(["buy", "sell", "reinvested_dividend", "split", "dividend"]);
+
+/** Pre-0.58 CSV id lines were stored as `fitid:<id>`; the keys to look up besides the new one. */
+function legacyCsvKeys(lineKey: string): string[] {
+  return lineKey.startsWith("csvid:") ? [`fitid:${lineKey.slice("csvid:".length)}`] : [];
+}
+
+/**
+ * The hash the pre-0.58 CSV parser gave a line: it dropped the security of interest, fee and cash
+ * rows. Null when the line's hash did not change (not a CSV id line, or no security on it).
+ */
+function legacyCsvHash(line: StagedInvestmentLine): string | null {
+  if (!line.line_key.startsWith("csvid:") || line.security === null) return null;
+  if (SECURITY_KINDS.has(line.kind)) return null;
+  return contentHash({ ...line, security: null });
+}
+
+function gnucashGuidOf(line: StagedInvestmentLine): string {
+  const prefix = "gnucash:txn:";
+  return line.source_location.startsWith(prefix) ? line.source_location.slice(prefix.length) : "";
+}
+
+/** GnuCash transaction ids of the file's cash lines that the full book import already stored. */
+async function fullyImportedGnucashGuids(
+  repos: Repositories,
+  parsed: ParsedInvestmentFile,
+): Promise<Set<string>> {
+  if (parsed.source !== "gnucash") return new Set();
+  const guids = [...new Set(parsed.lines.map(gnucashGuidOf).filter((g) => g !== ""))];
+  if (guids.length === 0) return new Set();
+  const [refs, links] = await Promise.all([
+    repos.ledger.listTransactionsByExternalRef("gnucash", guids),
+    repos.ledger.listGnucashImportLinks(guids),
+  ]);
+  return new Set([...refs.map((r) => r.external_ref), ...links.map((l) => l.txn_guid)]);
+}
+
 /**
  * Analyse a parsed file against the book. Writes nothing. Statuses:
  * `duplicate` (the `line_key` or `content_hash` is stored for the account, or repeats in the
@@ -293,22 +346,56 @@ export async function buildReview(
   for (const l of parsed.lines) noteSecurity(l.security);
   for (const p of parsed.prices ?? []) noteSecurity(p.security);
 
-  // Already-stored keys and hashes.
+  // The content hash is built on the identity of the matched commodity (CUSIP when it has one,
+  // else the symbol), so an OFX trade with a CUSIP and the same trade in a CSV that only names
+  // the symbol hash alike. The parser's own hash is kept for lookups of earlier imports.
+  const commodityOfKey = (key: string | null): Commodity | null => {
+    const id = key === null ? null : (securities.get(key)?.commodityId ?? null);
+    return id === null ? null : (commodities.find((c) => c.id === id) ?? null);
+  };
+  const canonicalHash = (line: StagedInvestmentLine): string => {
+    const key = line.security === null ? null : securityKey(line.security);
+    const commodity = commodityOfKey(key);
+    if (commodity === null || line.security === null) return line.content_hash;
+    return contentHash({
+      ...line,
+      security: {
+        cusip: commodity.cusip,
+        symbol: commodity.symbol,
+        name: commodity.name,
+        kind: line.security.kind,
+      },
+    });
+  };
+  const stagedLines = parsed.lines.map((line) => ({
+    line: { ...line, content_hash: canonicalHash(line) },
+    parserHash: line.content_hash,
+    legacyHash: legacyCsvHash(line),
+  }));
+
+  // Already-stored keys and hashes. A CSV id line is also looked up under the pre-0.58 key form
+  // (`fitid:<id>`) and hash, so a file imported before the upgrade is not imported twice.
   const storedKeys = await repos.investmentImports.existingLineKeys(
     accountId,
-    parsed.lines.map((l) => l.line_key),
+    stagedLines.flatMap((l) => [l.line.line_key, ...legacyCsvKeys(l.line.line_key)]),
   );
   const storedHashes = await repos.investmentImports.existingContentHashes(
     accountId,
-    parsed.lines.map((l) => l.content_hash),
+    stagedLines.flatMap((l) => [
+      l.line.content_hash,
+      l.parserHash,
+      ...(l.legacyHash === null ? [] : [l.legacyHash]),
+    ]),
   );
+
+  // E25 legacy: cash-only brokerage transactions an earlier full GnuCash import already brought
+  // in are found by the GnuCash transaction id the full import stored (external ref or link).
+  const importedGuids = await fullyImportedGnucashGuids(repos, parsed);
 
   // Running open quantity per security, in the commodity's scale.
   const running = new Map<string, bigint>();
-  const scaleOf = (key: string): number => {
-    const id = securities.get(key)?.commodityId ?? null;
-    return commodities.find((c) => c.id === id)?.quantity_scale ?? IMPORT_QUANTITY_SCALE;
-  };
+  const scaleOf = (key: string): number =>
+    commodityOfKey(key)?.quantity_scale ?? IMPORT_QUANTITY_SCALE;
   for (const sec of securities.values()) {
     running.set(
       sec.key,
@@ -320,14 +407,14 @@ export async function buildReview(
 
   const seenKeys = new Set<string>();
   const seenHashes = new Set<string>();
-  const ordered = parsed.lines
-    .map((line, index) => ({ line, index }))
+  const ordered = stagedLines
+    .map(({ line, parserHash, legacyHash }, index) => ({ line, parserHash, legacyHash, index }))
     .sort((a, b) =>
       a.line.date === b.line.date ? a.index - b.index : a.line.date < b.line.date ? -1 : 1,
     );
 
   const lines: ReviewLine[] = [];
-  for (const { line } of ordered) {
+  for (const { line, parserHash, legacyHash } of ordered) {
     const key = noteSecurity(line.security);
     const counter =
       line.counter_account_hint === null
@@ -339,26 +426,47 @@ export async function buildReview(
       counterAccountId: counter,
       needsCounter: needsCounter(line),
     };
-    const keyKnown = storedKeys.has(line.line_key) || seenKeys.has(line.line_key);
+    const keyStored =
+      storedKeys.has(line.line_key) || legacyCsvKeys(line.line_key).some((k) => storedKeys.has(k));
+    const inLedger = importedGuids.has(gnucashGuidOf(line));
+    const keyKnown = keyStored || seenKeys.has(line.line_key);
+    // Lines that carry their own transaction id are told apart by it: two different FITIDs or
+    // CSV ids are never a repeat in one file, however alike their content. Only id-less rows
+    // repeat by content.
+    const ownId = hasOwnId(line.line_key);
+    const hashStored =
+      storedHashes.has(line.content_hash) ||
+      storedHashes.has(parserHash) ||
+      (legacyHash !== null && storedHashes.has(legacyHash));
+    const hashRepeats = !ownId && seenHashes.has(line.content_hash);
 
     const unsupported = unsupportedReason(line);
     if (unsupported !== null) {
-      lines.push({ ...base, status: "not_supported", reason: unsupported, keyKnown: true });
+      lines.push({
+        ...base,
+        status: "not_supported",
+        reason: unsupported,
+        keyKnown: true,
+        keepable: false,
+      });
       continue;
     }
-    if (keyKnown || storedHashes.has(line.content_hash) || seenHashes.has(line.content_hash)) {
+    if (keyKnown || hashStored || hashRepeats || inLedger) {
       lines.push({
         ...base,
         status: "duplicate",
-        reason: "Already imported or repeated in this file.",
+        reason: inLedger
+          ? "Already imported from the GnuCash book."
+          : "Already imported or repeated in this file.",
         keyKnown,
+        keepable: !ownId && !keyStored && !hashStored && !inLedger,
       });
       seenKeys.add(line.line_key);
-      seenHashes.add(line.content_hash);
+      if (!ownId) seenHashes.add(line.content_hash);
       continue;
     }
     seenKeys.add(line.line_key);
-    seenHashes.add(line.content_hash);
+    if (!ownId) seenHashes.add(line.content_hash);
 
     // Basis check: units in add to the running quantity; units out must fit it.
     let status: ReviewStatus = "ready";
@@ -386,7 +494,7 @@ export async function buildReview(
           ? "Choose the account the cash moves with."
           : `No account matches "${line.counter_account_hint}"; choose one.`;
     }
-    lines.push({ ...base, status, reason, keyKnown: false });
+    lines.push({ ...base, status, reason, keyKnown: false, keepable: false });
   }
 
   return {
@@ -416,6 +524,13 @@ function counterFor(rl: ReviewLine, resolutions: ImportResolutions): number | nu
   );
 }
 
+/** True when the user chose to keep a `keepable` duplicate as a second transaction. */
+function isKept(rl: ReviewLine, resolutions: ImportResolutions): boolean {
+  return (
+    rl.status === "duplicate" && rl.keepable && resolutions.keepBoth?.[rl.line.line_key] === true
+  );
+}
+
 /** Lines that block commit: unresolved basis or counter account. Pure. */
 export function unresolvedLines(
   review: ImportReview,
@@ -423,10 +538,20 @@ export function unresolvedLines(
 ): ImportUnresolvedError["unresolved"] {
   const out: ImportUnresolvedError["unresolved"] = [];
   for (const rl of review.lines) {
-    if (rl.status === "duplicate" || rl.status === "not_supported") continue;
+    if ((rl.status === "duplicate" && !isKept(rl, resolutions)) || rl.status === "not_supported") {
+      continue;
+    }
     const basis = resolutions.basis?.[rl.line.line_key];
     if (basis?.kind === "skip") continue;
-    if (rl.status === "basis_unknown" && basis === undefined) {
+    if (basis?.kind === "opening" && (!isRealIsoDate(basis.date) || basis.date > rl.line.date)) {
+      out.push({
+        line_key: rl.line.line_key,
+        status: "basis_unknown",
+        reason: !isRealIsoDate(basis.date)
+          ? `The opening position date ${basis.date} is not a real day.`
+          : `The opening position is dated ${basis.date}, after the ${rl.line.date} sale it covers; date it on or before the sale.`,
+      });
+    } else if (rl.status === "basis_unknown" && basis === undefined) {
       out.push({ line_key: rl.line.line_key, status: "basis_unknown", reason: rl.reason ?? "" });
     } else if (rl.needsCounter && counterFor(rl, resolutions) === null) {
       out.push({
@@ -452,14 +577,14 @@ export async function commitReview(
   const unresolved = unresolvedLines(review, resolutions);
   if (unresolved.length > 0) throw new ImportUnresolvedError(unresolved);
 
+  const kept = (rl: ReviewLine): boolean => isKept(rl, resolutions);
   const toWrite = review.lines.filter((rl) => {
-    if (rl.status === "duplicate" || rl.status === "not_supported") return false;
+    if ((rl.status === "duplicate" && !kept(rl)) || rl.status === "not_supported") return false;
     return resolutions.basis?.[rl.line.line_key]?.kind !== "skip";
   });
   const skippedByUser = review.lines.filter(
     (rl) =>
-      rl.status !== "duplicate" &&
-      rl.status !== "not_supported" &&
+      ((rl.status !== "duplicate" && rl.status !== "not_supported") || kept(rl)) &&
       resolutions.basis?.[rl.line.line_key]?.kind === "skip",
   ).length;
 
@@ -588,6 +713,18 @@ export async function commitReview(
             })
           ).id;
           break;
+        case "capital_gain_long":
+        case "capital_gain_short":
+          txnId = (
+            await recordCapitalGainDistribution(tx, {
+              ...common,
+              accountId: review.accountId,
+              ...(l.kind === "capital_gain_long"
+                ? { longTermCents: l.amount_cents }
+                : { shortTermCents: l.amount_cents }),
+            })
+          ).id;
+          break;
         case "fee":
           txnId = (
             await recordInvestmentFee(tx, {
@@ -631,8 +768,13 @@ export async function commitReview(
           ).id,
         );
       }
+      // A kept duplicate shares its key with the line it repeats; the stored key must be unique.
+      let rowKey = l.line_key;
+      for (let n = 1; lineRows.some((r) => r.line_key === rowKey); n += 1) {
+        rowKey = `${l.line_key}#k${n}`;
+      }
       lineRows.push({
-        line_key: l.line_key,
+        line_key: rowKey,
         content_hash: l.content_hash,
         action: "created",
         transaction_id: txnId,
@@ -660,7 +802,9 @@ export async function commitReview(
     // later file with that key (an OFX after a CSV) is recognised.
     const written = new Set(lineRows.map((r) => r.line_key));
     for (const rl of review.lines) {
-      if (rl.status !== "duplicate" || rl.keyKnown || written.has(rl.line.line_key)) continue;
+      if (rl.status !== "duplicate" || rl.keyKnown || kept(rl) || written.has(rl.line.line_key)) {
+        continue;
+      }
       written.add(rl.line.line_key);
       lineRows.push({
         line_key: rl.line.line_key,
@@ -669,7 +813,9 @@ export async function commitReview(
         transaction_id: null,
       });
     }
-    const skippedDuplicates = review.lines.filter((rl) => rl.status === "duplicate").length;
+    const skippedDuplicates = review.lines.filter(
+      (rl) => rl.status === "duplicate" && !kept(rl),
+    ).length;
     const stored = await tx.investmentImports.createImport({
       source: review.source,
       file_name: review.fileName,

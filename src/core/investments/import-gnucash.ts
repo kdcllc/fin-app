@@ -9,6 +9,7 @@
  * `prices`; price rows of commodities with no investment account (for example currency pairs)
  * are not investment data and are not staged.
  */
+import { brokerageParents, brokerageCashTransactions, cashParentOf } from "../gnucash-full-import";
 import type {
   GnucashBook,
   GnucashBookAccount,
@@ -233,6 +234,51 @@ function unparsedFor(txn: GnucashBookTransaction, reason: string): UnparsedItem 
   };
 }
 
+/** A cash-only brokerage transaction as one cash, interest or fee line. */
+function classifyCash(
+  txn: GnucashBookTransaction,
+  accounts: Map<string, GnucashBookAccount>,
+  parentGuid: string,
+  parents: ReadonlySet<string>,
+): Classified {
+  const own: GnucashBookSplit[] = [];
+  const other: GnucashBookSplit[] = [];
+  for (const split of txn.splits) {
+    const account = accounts.get(split.account_guid);
+    if (account === undefined) return { reason: `split on unknown account ${split.account_guid}` };
+    if (cashParentOf(account, parents) === parentGuid) own.push(split);
+    else if (split.value_cents !== 0) other.push(split);
+  }
+  const moving = own.filter((split) => split.value_cents !== 0);
+  if (moving.length === 0) return { reason: "no cash moves in the brokerage" };
+  const total = sum(moving);
+  if (total + sum(other) !== 0) return { reason: "cash amounts do not balance" };
+  const counters = new Set(other.map((split) => split.account_guid));
+  if (counters.size === 0) return { reason: "cash moves only inside the brokerage" };
+  if (counters.size > 1) return { reason: "cash against more than one account" };
+  const counter = accounts.get(other[0].account_guid);
+  if (counter === undefined) return { reason: "cash against an unknown account" };
+  const kind: StagedInvestmentLine["kind"] =
+    counter.account_type === "INCOME" && total > 0
+      ? "interest"
+      : counter.account_type === "EXPENSE" && total < 0
+        ? "fee"
+        : total > 0
+          ? "cash_in"
+          : "cash_out";
+  return {
+    line: makeStagedLine({
+      kind,
+      date: txn.post_date,
+      amount_cents: total,
+      memo: moving[0].memo || txn.description || null,
+      source_location: `gnucash:txn:${txn.txn_guid}`,
+      counter_account_hint: kind === "cash_in" || kind === "cash_out" ? counter.full_path : null,
+      line_key: fitidLineKey(`gnc:${moving[0].split_guid}`),
+    }),
+  };
+}
+
 /** One staged file per stock or mutual-fund account tree of the book. */
 export function gnucashInvestmentFiles(
   book: GnucashBook,
@@ -273,6 +319,8 @@ export function gnucashInvestmentFiles(
     ]),
   );
 
+  const parents = brokerageParents(book);
+  const cashOnly = brokerageCashTransactions(book);
   for (const txn of book.transactions) {
     const touched = [
       ...new Set(
@@ -281,6 +329,24 @@ export function gnucashInvestmentFiles(
           .filter((key): key is string => key !== undefined),
       ),
     ].sort((a, b) => parentKeys.indexOf(a) - parentKeys.indexOf(b));
+    const cashParentKey = cashOnly.get(txn.txn_guid);
+    const cashFile = cashParentKey === undefined ? undefined : files.get(cashParentKey);
+    if (touched.length === 0 && cashParentKey !== undefined && cashFile !== undefined) {
+      // Cash-only brokerage transaction: one cash line in the brokerage's file.
+      if (txn.currency_mnemonic !== bookCurrency) {
+        cashFile.unparsed.push(
+          unparsedFor(
+            txn,
+            `currency ${txn.currency_mnemonic} is not the book currency ${bookCurrency}`,
+          ),
+        );
+        continue;
+      }
+      const cash = classifyCash(txn, accounts, cashParentKey, parents);
+      if ("line" in cash) cashFile.lines.push(cash.line);
+      else cashFile.unparsed.push(unparsedFor(txn, cash.reason));
+      continue;
+    }
     if (touched.length === 0) continue;
     const file = files.get(touched[0]);
     if (file === undefined) continue;
